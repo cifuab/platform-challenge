@@ -118,6 +118,50 @@ run "read_only_never_means_customer_data" {
     condition     = aws_ssoadmin_managed_policy_attachment.this["SecurityAudit/job-function/ViewOnlyAccess"].managed_policy_arn == "arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"
     error_message = "AWS job-function policies live under the job-function/ path."
   }
+
+  assert {
+    condition = length(setsubtract(
+      ["dynamodb:PartiQLSelect", "dynamodb:GetRecords", "kinesis:GetRecords", "logs:FilterLogEvents", "logs:StartQuery", "cognito-idp:ListUsers"],
+      jsondecode(aws_ssoadmin_permission_set_inline_policy.this["ReadOnly"].inline_policy).Statement[0].Action
+    )) == 0
+    error_message = "ReadOnlyAccess also grants PartiQL, stream, log and user-pool reads; they are denied too."
+  }
+}
+
+run "jit_admin_cannot_change_what_watches_it" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_ssoadmin_permission_set_inline_policy.this["PlatformAdmin"].inline_policy).Statement : s.Resource
+      if s.Sid == "CannotBecomeOrChangeThePipelineOrBreakGlass"
+    ]) == ["arn:aws:iam::*:role/platform-*", "arn:aws:iam::*:role/stacksets-exec-*", "arn:aws:iam::*:user/break-glass/*", "arn:aws:iam::*:group/break-glass/*"]
+    error_message = "A JIT session can't assume, pass or modify pipeline roles or break-glass users (this also holds in the management account, outside SCPs)."
+  }
+
+  assert {
+    condition = length(setsubtract(
+      ["cloudtrail:Stop*", "cloudtrail:Delete*", "cloudtrail:Put*", "guardduty:Create*", "securityhub:Create*", "config:Put*", "access-analyzer:Create*"],
+      one([for s in jsondecode(aws_ssoadmin_permission_set_inline_policy.this["PlatformAdmin"].inline_policy).Statement : s.Action if s.Sid == "NoAuditOrDetectionTampering"])
+    )) == 0
+    error_message = "A JIT session can't stop, filter or blind the trail and the detectors."
+  }
+
+  assert {
+    condition = length(setsubtract(
+      ["organizations:Detach*", "organizations:Update*", "sso:Put*", "sso:Create*", "cloudformation:CreateStackSet", "cloudformation:UpdateStackSet"],
+      one([for s in jsondecode(aws_ssoadmin_permission_set_inline_policy.this["PlatformAdmin"].inline_policy).Statement : s.Action if s.Sid == "NoGuardrailOrAccessModelChanges"])
+    )) == 0
+    error_message = "Guardrails, accounts, Identity Center access and StackSets change only through the pipeline."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_ssoadmin_permission_set_inline_policy.this["PlatformAdmin"].inline_policy).Statement : s.Resource
+      if s.Sid == "NoWritesToTerraformState"
+    ]) == ["arn:aws:s3:::*-tfstate-*", "arn:aws:s3:::*-tfstate-*/*"]
+    error_message = "A JIT session can't rewrite Terraform state (state poisoning would execute on the next apply)."
+  }
 }
 
 run "break_glass_requires_mfa_and_has_no_credentials_in_code" {

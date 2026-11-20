@@ -15,9 +15,10 @@ override_resource {
 }
 
 variables {
-  entity_id       = "de"
-  organization_id = "o-exampleorg1"
-  root_id         = "r-ab12"
+  entity_id             = "de"
+  organization_id       = "o-exampleorg1"
+  management_account_id = "200000000000"
+  root_id               = "r-ab12"
   ou_ids = {
     Security  = "ou-ab12-secu0001"
     Workloads = "ou-ab12-work0001"
@@ -47,8 +48,8 @@ run "policies_fit_the_organizations_limits" {
   }
 
   assert {
-    condition     = length(aws_organizations_policy.other["rcp-data-perimeter"].content) <= 5120
-    error_message = "The RCP must be at most 5,120 characters."
+    condition     = alltrue([for name, policy in aws_organizations_policy.other : length(policy.content) <= 5120 if startswith(name, "rcp-")])
+    error_message = "Every RCP must be at most 5,120 characters."
   }
 
   assert {
@@ -105,6 +106,138 @@ run "residency_applies_to_every_principal" {
     condition     = aws_organizations_policy_attachment.scp["region-residency/root"].target_id == "r-ab12"
     error_message = "Residency is attached at the root, so it covers every account."
   }
+
+  assert {
+    condition     = !contains(jsondecode(aws_organizations_policy.scp["region-residency"].content).Statement[0].NotAction, "config:*")
+    error_message = "AWS Config is regional and must not be exempt from residency."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["region-residency"].content).Statement : s
+      if s.Sid == "DenyDirectKmsOutsideApprovedRegions"
+      ]).Condition == {
+      StringNotEquals = { "aws:RequestedRegion" = ["eu-central-1", "eu-west-1"] }
+      BoolIfExists    = { "aws:ViaAWSService" = "false" }
+    }
+    error_message = "Direct KMS calls (kms:Encrypt sends plaintext) are denied outside the approved regions; only AWS services acting for us are exempt."
+  }
+}
+
+run "kms_keys_and_aliases_are_protected" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Resource
+      if s.Sid == "ProtectPlatformKmsAliases"
+    ]) == ["arn:aws:kms:*:*:alias/platform-*"]
+    error_message = "Platform key aliases can't be created, deleted or retargeted outside the pipeline (they identify the protected keys)."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Condition
+      if s.Sid == "DenyDestroyingEvidenceKeys"
+    ]) == { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/platform-audit-logs", "alias/platform-backup-central"] } }
+    error_message = "Evidence keys can't be disabled or deleted by anyone: the only condition is the alias, no principal exception."
+  }
+
+  assert {
+    condition = toset(one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Action
+      if s.Sid == "DenyRetargetingEvidenceKeyAliases"
+    ])) == toset(["kms:DeleteAlias", "kms:UpdateAlias"])
+    error_message = "Evidence key aliases can't be deleted or retargeted by anyone."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Condition.Bool["kms:BypassPolicyLockoutSafetyCheck"]
+      if s.Sid == "DenyKmsLockoutSafetyBypass"
+    ]) == "true"
+    error_message = "Nobody may lock the account out of a key."
+  }
+}
+
+run "detection_cannot_be_blinded" {
+  command = plan
+
+  assert {
+    condition = length(setsubtract(
+      [
+        "guardduty:CreateFilter", "guardduty:UpdateFilter", "guardduty:CreateIPSet", "guardduty:UpdateMemberDetectors",
+        "guardduty:DisassociateMembers", "securityhub:CreateAutomationRule", "securityhub:UpdateConfigurationPolicy",
+        "securityhub:DisableImportFindingsForProduct", "access-analyzer:CreateArchiveRule", "config:PutDeliveryChannel",
+        "config:PutConfigurationRecorder",
+      ],
+      one([for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Action if s.Sid == "ProtectSecurityTooling"])
+    )) == 0
+    error_message = "Suppression and archive rules, trusted IP lists and redirected Config delivery blind detection without disabling it."
+  }
+}
+
+run "readers_never_read_customer_data" {
+  command = plan
+
+  assert {
+    condition = length(setsubtract(
+      [
+        "dynamodb:PartiQLSelect", "dynamodb:GetRecords", "dynamodb:Scan", "kinesis:GetRecords", "logs:FilterLogEvents",
+        "logs:StartQuery", "logs:GetLogEvents", "s3:GetObject", "secretsmanager:GetSecretValue", "sqs:ReceiveMessage",
+        "kms:Decrypt", "rds-data:ExecuteStatement", "es:ESHttpGet", "cognito-idp:ListUsers",
+      ],
+      jsondecode(aws_organizations_policy.scp["readers-no-data"].content).Statement[0].Action
+    )) == 0
+    error_message = "The data reads that ReadOnlyAccess grants must all be denied to read-only principals."
+  }
+
+  assert {
+    condition = toset(jsondecode(aws_organizations_policy.scp["readers-no-data"].content).Statement[0].Condition.ArnLike["aws:PrincipalArn"]) == toset([
+      "arn:aws:iam::*:role/platform-readonly",
+      "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ReadOnly_*",
+      "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_SecurityAudit_*",
+    ])
+    error_message = "The plan pipeline and the ReadOnly and SecurityAudit permission sets are readers (auditors read only the archive)."
+  }
+
+  assert {
+    condition     = aws_organizations_policy_attachment.scp["readers-no-data/root"].target_id == "r-ab12"
+    error_message = "The reader policy covers every account."
+  }
+}
+
+run "role_trust_is_decided_by_the_rcp" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.other["rcp-role-trust"].content).Statement : s.Condition.ArnNotLike["aws:PrincipalArn"]
+      if s.Sid == "OnlyTheApplyPipelineAssumesTheOrgAdminRole"
+    ]) == ["arn:aws:iam::200000000000:role/platform-apply", "arn:aws:iam::200000000000:user/break-glass/*"]
+    error_message = "Only this entity's apply pipeline and break-glass users may assume platform-org-admin (not a JIT session)."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.other["rcp-role-trust"].content).Statement : s.Condition.ArnNotLike["aws:PrincipalArn"]
+      if s.Sid == "OnlyThePlanPipelineAssumesTheReadOnlyRole"
+    ]) == ["arn:aws:iam::200000000000:role/platform-plan"]
+    error_message = "Only the plan pipeline may assume platform-readonly."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.other["rcp-role-trust"].content).Statement : s.Condition.StringNotEqualsIfExists["aws:PrincipalAccount"]
+      if s.Sid == "AppRolesTrustOnlyTheirAccountAndAwsServices"
+    ]) == "$${aws:ResourceAccount}"
+    error_message = "App roles are assumable only from their own account (or by AWS services)."
+  }
+
+  assert {
+    condition     = aws_organizations_policy_attachment.other["rcp-role-trust/root"].target_id == "r-ab12"
+    error_message = "The role-trust RCP covers every account."
+  }
 }
 
 run "root_baseline_protects_the_platform" {
@@ -138,9 +271,36 @@ run "root_baseline_protects_the_platform" {
     condition = alltrue([
       for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement :
       s.Condition.ArnNotLike["aws:PrincipalArn"] == ["arn:aws:iam::*:role/platform-*"]
-      if startswith(s.Sid, "Protect")
+      if startswith(s.Sid, "Protect") && s.Sid != "ProtectPlatformRoles"
     ])
-    error_message = "Only platform-* roles may change security tooling, platform roles, alerting and keys."
+    error_message = "Only platform-* roles may change security tooling, alerting and keys."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Resource
+      if s.Sid == "ProtectPlatformRoles"
+    ]) == ["arn:aws:iam::*:role/platform-*", "arn:aws:iam::*:role/stacksets-exec-*"]
+    error_message = "Platform roles and the StackSets execution roles (which create platform-readonly) are protected."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["root-baseline"].content).Statement : s.Condition.ArnNotLike["aws:PrincipalArn"]
+      if s.Sid == "ProtectPlatformRoles"
+    ]) == ["arn:aws:iam::*:role/platform-*", "arn:aws:iam::*:role/stacksets-exec-*"]
+    error_message = "Only platform roles and the StackSets execution roles may change platform roles."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_organizations_policy.scp["prod-change-control"].content).Statement : s.Condition
+      if s.Sid == "DenyHumanRoleChainingInProd"
+      ]) == {
+      ArnLike    = { "aws:PrincipalArn" = "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_*" }
+      ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_PlatformAdmin_*" }
+    }
+    error_message = "Human sessions in Prod can't chain into other roles, except JIT PlatformAdmin."
   }
 
   assert {
@@ -316,4 +476,14 @@ run "rejects_renaming_the_platform_namespace" {
   }
 
   expect_failures = [var.platform_role_name_pattern]
+}
+
+run "rejects_bad_management_account_id" {
+  command = plan
+
+  variables {
+    management_account_id = "*"
+  }
+
+  expect_failures = [var.management_account_id]
 }

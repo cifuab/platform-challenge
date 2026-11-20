@@ -24,6 +24,27 @@ variable "organization_id" {
   }
 }
 
+variable "management_account_id" {
+  description = "Management account of this entity: home of platform-plan, platform-apply and the break-glass users, the only principals the role-trust RCP lets into platform roles."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.management_account_id))
+    error_message = "management_account_id must be a 12-digit account id."
+  }
+}
+
+variable "platform_admin_role_name" {
+  description = "Role that Organizations creates in every account (modules/organization) and the apply pipeline assumes."
+  type        = string
+  default     = "platform-org-admin"
+
+  validation {
+    condition     = startswith(var.platform_admin_role_name, "platform-")
+    error_message = "The admin role must live in the SCP-protected platform-* namespace."
+  }
+}
+
 variable "root_id" {
   description = "Root id (r-...) where org-wide policies are attached."
   type        = string

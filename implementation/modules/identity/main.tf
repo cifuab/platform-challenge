@@ -7,24 +7,129 @@ locals {
 
   all_ous = ["Management", "Security", "NonProd", "Prod"]
 
-  # "Read-only" must never mean "can read customer data" (ADR-0004).
+  # "Read-only" must never mean "can read customer data" (ADR-0004). The readers-no-data SCP
+  # (modules/guardrails) denies the full list in member accounts; this inline copy also covers the
+  # management account, where SCPs don't apply.
   deny_data_plane_reads = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Sid    = "ReadOnlyIsNotDataAccess"
       Effect = "Deny"
       Action = [
-        "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:GetRecords", "dynamodb:Query", "dynamodb:Scan",
-        "kinesis:GetRecords",
+        "cognito-idp:AdminGetUser", "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup",
+        "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:GetRecords", "dynamodb:GetShardIterator",
+        "dynamodb:PartiQLSelect", "dynamodb:Query", "dynamodb:Scan",
+        "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:GetPasswordData",
+        "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPost",
+        "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:SubscribeToShard",
         "kms:Decrypt",
+        "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults",
+        "logs:StartLiveTail", "logs:StartQuery", "logs:Unmask",
         "rds-data:BatchExecuteStatement", "rds-data:ExecuteStatement",
         "s3:GetObject", "s3:GetObjectVersion",
-        "secretsmanager:GetSecretValue",
+        "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue",
         "sqs:ReceiveMessage",
         "ssm:GetParameter", "ssm:GetParameterHistory", "ssm:GetParameters", "ssm:GetParametersByPath",
       ]
       Resource = "*"
     }]
+  })
+
+  platform_namespaces = [
+    "arn:${local.p}:iam::*:role/platform-*",
+    "arn:${local.p}:iam::*:role/stacksets-exec-*",
+    "arn:${local.p}:iam::*:user/break-glass/*",
+    "arn:${local.p}:iam::*:group/break-glass/*",
+  ]
+
+  # Just-in-time admin is for fixing workloads when the pipeline can't do it in time. It must not be
+  # able to change what watches it: the pipeline identities, guardrails, the trail, detection, the
+  # platform keys, the Terraform state and the alert path. In member accounts SCPs already deny most of
+  # this; the management account is outside SCPs, so this policy is the control there (ADR-0004).
+  platform_admin_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Covers sts:AssumeRole and iam:PassRole on platform roles too: their resource is the role ARN.
+        Sid       = "CannotBecomeOrChangeThePipelineOrBreakGlass"
+        Effect    = "Deny"
+        NotAction = ["iam:Get*", "iam:List*", "iam:GenerateServiceLastAccessedDetails", "iam:SimulatePrincipalPolicy"]
+        Resource  = local.platform_namespaces
+      },
+      {
+        Sid      = "NoNewLongLivedCredentials"
+        Effect   = "Deny"
+        Action   = ["iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateServiceSpecificCredential", "iam:CreateUser", "iam:UpdateLoginProfile"]
+        Resource = "*"
+      },
+      {
+        Sid    = "NoGuardrailOrAccessModelChanges"
+        Effect = "Deny"
+        Action = [
+          "cloudformation:ActivateOrganizationsAccess", "cloudformation:CreateStackInstances", "cloudformation:CreateStackSet",
+          "cloudformation:DeactivateOrganizationsAccess", "cloudformation:DeleteStackInstances", "cloudformation:DeleteStackSet",
+          "cloudformation:ImportStacksToStackSet", "cloudformation:UpdateStackInstances", "cloudformation:UpdateStackSet",
+          "identitystore:Create*", "identitystore:Delete*", "identitystore:Update*",
+          "organizations:Accept*", "organizations:Attach*", "organizations:Close*", "organizations:Create*",
+          "organizations:Delete*", "organizations:Deregister*", "organizations:Detach*", "organizations:Disable*",
+          "organizations:Enable*", "organizations:Invite*", "organizations:Leave*", "organizations:Move*",
+          "organizations:Put*", "organizations:Register*", "organizations:Remove*", "organizations:Update*",
+          "sso:Attach*", "sso:Create*", "sso:Delete*", "sso:Detach*", "sso:Provision*", "sso:Put*", "sso:Update*",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "NoAuditOrDetectionTampering"
+        Effect = "Deny"
+        Action = [
+          "access-analyzer:Apply*", "access-analyzer:Create*", "access-analyzer:Delete*", "access-analyzer:Update*",
+          "cloudtrail:Delete*", "cloudtrail:Put*", "cloudtrail:Stop*", "cloudtrail:Update*",
+          "config:Delete*", "config:Put*", "config:Stop*",
+          "guardduty:Archive*", "guardduty:Create*", "guardduty:Delete*", "guardduty:Disassociate*", "guardduty:Stop*",
+          "guardduty:Update*",
+          "securityhub:BatchDisable*", "securityhub:BatchUpdateAutomationRules", "securityhub:BatchUpdateStandardsControlAssociations",
+          "securityhub:Create*", "securityhub:Delete*", "securityhub:Disable*", "securityhub:Disassociate*",
+          "securityhub:StartConfigurationPolicyDisassociation", "securityhub:Update*",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid       = "NoChangesToPlatformKeys"
+        Effect    = "Deny"
+        Action    = ["kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+        Resource  = "*"
+        Condition = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/platform-*"] } }
+      },
+      {
+        Sid      = "NoChangesToPlatformKeyAliases"
+        Effect   = "Deny"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+        Resource = ["arn:${local.p}:kms:*:*:alias/platform-*"]
+      },
+      {
+        Sid    = "NoWritesToTerraformState"
+        Effect = "Deny"
+        Action = [
+          "s3:DeleteBucketPolicy", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutBucketObjectLockConfiguration",
+          "s3:PutBucketPolicy", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration",
+          "s3:PutObject",
+        ]
+        Resource = ["arn:${local.p}:s3:::*-tfstate-*", "arn:${local.p}:s3:::*-tfstate-*/*"]
+      },
+      {
+        Sid    = "NoChangesToTheAlertPath"
+        Effect = "Deny"
+        Action = [
+          "cloudwatch:DeleteAlarms", "cloudwatch:DisableAlarmActions", "cloudwatch:PutMetricAlarm",
+          "events:DeleteRule", "events:DisableRule", "events:PutRule", "events:PutTargets", "events:RemoveTargets",
+        ]
+        Resource = [
+          "arn:${local.p}:cloudwatch:*:*:alarm:platform-*",
+          "arn:${local.p}:events:*:*:rule/platform-*",
+          "arn:${local.p}:events:*:*:rule/*/platform-*",
+        ]
+      },
+    ]
   })
 
   audit_bucket_arn  = "arn:${local.p}:s3:::${var.audit.bucket_name}"
@@ -85,7 +190,7 @@ locals {
       description      = "Just-in-time administrator; the IdP group is empty unless an approved request is active"
       session_duration = "PT1H"
       managed_policies = ["AdministratorAccess"]
-      inline_policy    = null
+      inline_policy    = local.platform_admin_policy
     }
     SecurityAudit = {
       description      = "Security team and SOC: security configuration and findings, no customer data"

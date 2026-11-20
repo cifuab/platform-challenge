@@ -3,15 +3,28 @@ locals {
 
   # Principals allowed to touch security tooling, the audit trail and platform roles: the platform
   # pipeline (platform-org-admin / platform-readonly) and break-glass, which assumes platform-org-admin.
+  # Who may assume those roles is restricted by the role-trust RCP below, not by the role name.
   platform_principals = ["arn:${local.p}:iam::*:role/${var.platform_role_name_pattern}"]
   not_platform        = { ArnNotLike = { "aws:PrincipalArn" = local.platform_principals } }
 
-  # Global services exempt from the residency SCP. Verbatim from the AWS sample
+  # Service-managed StackSets create platform-readonly in every new account (modules/organization),
+  # through CloudFormation's own execution role. Only platform roles can start StackSet operations
+  # (the PlatformAdmin permission set denies them, modules/identity).
+  stackset_exec_principals = ["arn:${local.p}:iam::*:role/stacksets-exec-*"]
+
+  mgmt = "arn:${local.p}:iam::${var.management_account_id}"
+
+  # Global services exempt from the residency SCP, from the AWS sample
   # "Deny-access-to-AWS-based-on-the-requested-AWS-region" (aws-samples/service-control-policy-examples).
-  # Deviations need a justification in ADR-0005.
+  # Deviations from the sample (ADR-0005):
+  #   - config:* is not exempt: AWS Config only runs in approved regions here, and its items are about
+  #     our resources.
+  #   - kms:* stays exempt only for calls made by AWS services on our behalf. Direct calls are denied
+  #     by DenyDirectKmsOutsideApprovedRegions, because kms:Encrypt sends up to 4 KB of plaintext to
+  #     the region of the key.
   global_service_actions = [
     "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*",
-    "budgets:*", "ce:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*",
+    "budgets:*", "ce:*", "chime:*", "cloudfront:*", "cur:*", "directconnect:*",
     "ec2:DescribeRegions", "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*",
     "globalaccelerator:*", "health:*", "iam:*", "importexport:*", "kms:*", "mobileanalytics:*",
     "networkmanager:*", "organizations:*", "pricing:*", "route53:*", "route53domains:*",
@@ -20,6 +33,52 @@ locals {
     "shield:*", "sts:*", "support:*", "trustedadvisor:*", "waf-regional:*", "waf:*", "wafv2:*",
     "wellarchitected:*",
   ]
+
+  # Keys whose loss would destroy evidence: nobody, including the pipeline, disables or deletes them.
+  evidence_key_aliases = ["alias/platform-audit-logs", "alias/platform-backup-central"]
+
+  # Data-plane reads that ReadOnlyAccess grants (verified against its v192 action list). Read-only
+  # principals must never read customer data (ADR-0004). The nightly drift job diffs ReadOnlyAccess
+  # versions so that new data actions are added here (README, "What only the canary can prove").
+  data_read_actions = [
+    "aoss:APIAccessAll",
+    "athena:GetQueryResults", "athena:GetQueryResultsStream", "athena:StartQueryExecution",
+    "cassandra:Select",
+    "cognito-idp:AdminGetUser", "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup",
+    "dax:BatchGetItem", "dax:GetItem", "dax:Query", "dax:Scan",
+    "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:GetRecords", "dynamodb:GetShardIterator",
+    "dynamodb:PartiQLSelect", "dynamodb:Query", "dynamodb:Scan",
+    "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:GetPasswordData",
+    "elasticache:Connect",
+    "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPost",
+    "kafka-cluster:ReadData",
+    "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:SubscribeToShard",
+    "kms:Decrypt",
+    "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults",
+    "logs:StartLiveTail", "logs:StartQuery", "logs:Unmask",
+    "memorydb:Connect",
+    "neptune-db:ReadDataViaQuery",
+    "rds-data:BatchExecuteStatement", "rds-data:ExecuteStatement", "rds-db:connect",
+    "redshift:GetClusterCredentials", "redshift:GetClusterCredentialsWithIAM",
+    "redshift-data:ExecuteStatement", "redshift-data:GetStatementResult",
+    "redshift-serverless:GetCredentials",
+    "s3:GetObject", "s3:GetObjectVersion",
+    "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue",
+    "sqs:ReceiveMessage",
+    "ssm:GetParameter", "ssm:GetParameterHistory", "ssm:GetParameters", "ssm:GetParametersByPath",
+    "timestream:Select",
+  ]
+
+  # Read-only principals: the plan pipeline in member accounts and the ReadOnly and SecurityAudit
+  # permission sets. Auditors are excluded on purpose: their permission set only reads the audit
+  # archive in the log-archive account (modules/identity).
+  reader_principals = [
+    "arn:${local.p}:iam::*:role/platform-readonly",
+    "arn:${local.p}:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ReadOnly_*",
+    "arn:${local.p}:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_SecurityAudit_*",
+  ]
+
+  sso_role_prefix = "arn:${local.p}:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_"
 
   # ---------------------------------------------------------------------------------------------
   # Service control policies
@@ -56,20 +115,33 @@ locals {
             Resource = "*"
           },
           {
+            # Disabling a detector is the obvious attack; making it blind (suppression and archive
+            # rules, trusted IP lists, redirected Config delivery) is the quiet one. Both are denied.
             Sid    = "ProtectSecurityTooling"
             Effect = "Deny"
             Action = [
-              "access-analyzer:DeleteAnalyzer",
+              "access-analyzer:ApplyArchiveRule", "access-analyzer:CreateArchiveRule", "access-analyzer:DeleteAnalyzer",
+              "access-analyzer:UpdateArchiveRule",
               "cloudtrail:DeleteTrail", "cloudtrail:PutEventSelectors", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
-              "config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "config:DeleteRetentionConfiguration",
-              "config:StopConfigurationRecorder",
+              "config:DeleteConfigRule", "config:DeleteConfigurationAggregator", "config:DeleteConfigurationRecorder",
+              "config:DeleteConformancePack", "config:DeleteDeliveryChannel", "config:DeleteOrganizationConfigRule",
+              "config:DeleteOrganizationConformancePack", "config:DeleteRetentionConfiguration",
+              "config:PutConfigurationRecorder", "config:PutDeliveryChannel", "config:StopConfigurationRecorder",
               "ec2:DisableEbsEncryptionByDefault",
-              "guardduty:DeleteDetector", "guardduty:DeleteMembers", "guardduty:DisassociateFromAdministratorAccount",
-              "guardduty:DisassociateFromMasterAccount", "guardduty:StopMonitoringMembers", "guardduty:UpdateDetector",
+              "guardduty:CreateFilter", "guardduty:CreateIPSet", "guardduty:DeleteDetector", "guardduty:DeleteMembers",
+              "guardduty:DeletePublishingDestination", "guardduty:DisassociateFromAdministratorAccount",
+              "guardduty:DisassociateFromMasterAccount", "guardduty:DisassociateMembers", "guardduty:StopMonitoringMembers",
+              "guardduty:UpdateDetector", "guardduty:UpdateFilter", "guardduty:UpdateIPSet", "guardduty:UpdateMemberDetectors",
+              "guardduty:UpdateOrganizationConfiguration", "guardduty:UpdatePublishingDestination",
               "s3:PutAccountPublicAccessBlock",
-              "securityhub:BatchDisableStandards", "securityhub:DeleteMembers", "securityhub:DisableSecurityHub",
+              "securityhub:BatchDisableStandards", "securityhub:BatchUpdateAutomationRules",
+              "securityhub:BatchUpdateStandardsControlAssociations", "securityhub:CreateAutomationRule",
+              "securityhub:DeleteConfigurationPolicy", "securityhub:DeleteFindingAggregator", "securityhub:DeleteMembers",
+              "securityhub:DisableImportFindingsForProduct", "securityhub:DisableSecurityHub",
               "securityhub:DisassociateFromAdministratorAccount", "securityhub:DisassociateFromMasterAccount",
-              "securityhub:DisassociateMembers",
+              "securityhub:DisassociateMembers", "securityhub:StartConfigurationPolicyDisassociation",
+              "securityhub:UpdateConfigurationPolicy", "securityhub:UpdateFindingAggregator",
+              "securityhub:UpdateOrganizationConfiguration", "securityhub:UpdateStandardsControl",
             ]
             Resource  = "*"
             Condition = local.not_platform
@@ -82,8 +154,8 @@ locals {
               "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy",
               "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription",
             ]
-            Resource  = ["arn:${local.p}:iam::*:role/${var.platform_role_name_pattern}"]
-            Condition = local.not_platform
+            Resource  = ["arn:${local.p}:iam::*:role/${var.platform_role_name_pattern}", "arn:${local.p}:iam::*:role/stacksets-exec-*"]
+            Condition = { ArnNotLike = { "aws:PrincipalArn" = concat(local.platform_principals, local.stackset_exec_principals) } }
           },
           {
             Sid    = "ProtectPlatformAlertingAndKeys"
@@ -100,13 +172,59 @@ locals {
             Condition = local.not_platform
           },
           {
-            Sid      = "ProtectPlatformKmsKeys"
+            Sid       = "ProtectPlatformKmsKeys"
+            Effect    = "Deny"
+            Action    = ["kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+            Resource  = "*"
+            Condition = merge(local.not_platform, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/${var.platform_role_name_pattern}"] } })
+          },
+          {
+            # The statement above identifies platform keys by alias, so the aliases need the same
+            # protection. Otherwise "delete the alias, then disable the key" walks around it.
+            Sid       = "ProtectPlatformKmsAliases"
+            Effect    = "Deny"
+            Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+            Resource  = ["arn:${local.p}:kms:*:*:alias/${var.platform_role_name_pattern}"]
+            Condition = local.not_platform
+          },
+          {
+            # Object Lock and Vault Lock keep ciphertext, not plaintext: losing the key destroys the
+            # evidence. No principal, not even the pipeline or break-glass, may do that.
+            Sid       = "DenyDestroyingEvidenceKeys"
+            Effect    = "Deny"
+            Action    = ["kms:DisableKey", "kms:ScheduleKeyDeletion"]
+            Resource  = "*"
+            Condition = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = local.evidence_key_aliases } }
+          },
+          {
+            Sid      = "DenyRetargetingEvidenceKeyAliases"
             Effect   = "Deny"
-            Action   = ["kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
-            Resource = "*"
-            Condition = merge(local.not_platform, {
-              "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/${var.platform_role_name_pattern}"] }
-            })
+            Action   = ["kms:DeleteAlias", "kms:UpdateAlias"]
+            Resource = [for alias in local.evidence_key_aliases : "arn:${local.p}:kms:*:*:${alias}"]
+          },
+          {
+            Sid       = "DenyKmsLockoutSafetyBypass"
+            Effect    = "Deny"
+            Action    = ["kms:CreateKey", "kms:PutKeyPolicy"]
+            Resource  = "*"
+            Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } }
+          },
+        ]
+      }
+    }
+
+    "readers-no-data" = {
+      description = "Read-only principals (plan pipeline, ReadOnly, SecurityAudit) never read customer data (ADR-0004)"
+      targets     = ["root"]
+      document = {
+        Version = "2012-10-17"
+        Statement = [
+          {
+            Sid       = "ReadOnlyIsNotDataAccess"
+            Effect    = "Deny"
+            Action    = local.data_read_actions
+            Resource  = "*"
+            Condition = { ArnLike = { "aws:PrincipalArn" = local.reader_principals } }
           },
         ]
       }
@@ -127,6 +245,16 @@ locals {
               StringNotEquals = { "aws:RequestedRegion" = sort(var.allowed_regions) }
             }
           },
+          {
+            Sid      = "DenyDirectKmsOutsideApprovedRegions"
+            Effect   = "Deny"
+            Action   = ["kms:*"]
+            Resource = "*"
+            Condition = {
+              StringNotEquals = { "aws:RequestedRegion" = sort(var.allowed_regions) }
+              BoolIfExists    = { "aws:ViaAWSService" = "false" }
+            }
+          },
         ]
       }
     }
@@ -145,6 +273,18 @@ locals {
             Resource = "*"
             Condition = {
               ArnLike = { "aws:PrincipalArn" = "arn:${local.p}:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_Developer_*" }
+            }
+          },
+          {
+            # Humans in Prod can't chain into roles (for example an app-* role a deploy created), so a
+            # read-only session can't become a write session. JIT PlatformAdmin is the exception.
+            Sid      = "DenyHumanRoleChainingInProd"
+            Effect   = "Deny"
+            Action   = ["sts:AssumeRole"]
+            Resource = "*"
+            Condition = {
+              ArnLike    = { "aws:PrincipalArn" = "${local.sso_role_prefix}*" }
+              ArnNotLike = { "aws:PrincipalArn" = "${local.sso_role_prefix}PlatformAdmin_*" }
             }
           },
           {
@@ -264,6 +404,54 @@ locals {
     ]
   }
 
+  # Role trust policies are written by whoever creates the role (Organizations for platform-org-admin,
+  # deploy roles for app-*). This RCP decides who may actually assume them, whatever the trust says.
+  rcp_role_trust_document = {
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Organizations creates platform-org-admin trusting the whole management account. Only the
+        # apply pipeline and break-glass may use it, so a JIT session can't pose as the pipeline.
+        Sid       = "OnlyTheApplyPipelineAssumesTheOrgAdminRole"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:TagSession"]
+        Resource  = "arn:${local.p}:iam::*:role/${var.platform_admin_role_name}"
+        Condition = { ArnNotLike = { "aws:PrincipalArn" = ["${local.mgmt}:role/platform-apply", "${local.mgmt}:user/break-glass/*"] } }
+      },
+      {
+        Sid       = "OnlyThePlanPipelineAssumesTheReadOnlyRole"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:TagSession"]
+        Resource  = "arn:${local.p}:iam::*:role/platform-readonly"
+        Condition = { ArnNotLike = { "aws:PrincipalArn" = ["${local.mgmt}:role/platform-plan"] } }
+      },
+      {
+        # App roles serve workloads: AWS services (Lambda, ECS, EKS Pod Identity) or callers in the same
+        # account. A Prod app role can't be made assumable from staging or from outside.
+        Sid       = "AppRolesTrustOnlyTheirAccountAndAwsServices"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["sts:AssumeRole"]
+        Resource  = "arn:${local.p}:iam::*:role/app-*"
+        Condition = {
+          StringNotEqualsIfExists = { "aws:PrincipalAccount" = "$${aws:ResourceAccount}" }
+          BoolIfExists            = { "aws:PrincipalIsAWSService" = "false" }
+        }
+      },
+      {
+        # No GitHub OIDC or SAML trust on app roles: CI deploys through the Platform-managed deploy
+        # roles, and EKS workloads use Pod Identity rather than IRSA (initiative B).
+        Sid       = "AppRolesAreNotFederated"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity"]
+        Resource  = "arn:${local.p}:iam::*:role/app-*"
+      },
+    ]
+  }
+
   # ---------------------------------------------------------------------------------------------
   # Declarative, AI opt-out, tag and backup policies
   # ---------------------------------------------------------------------------------------------
@@ -354,6 +542,7 @@ locals {
 
   other_policies = {
     "rcp-data-perimeter" = { type = "RESOURCE_CONTROL_POLICY", targets = ["root"], document = local.rcp_document, description = "Data perimeter: only this entity's principals and services, TLS only" }
+    "rcp-role-trust"     = { type = "RESOURCE_CONTROL_POLICY", targets = ["root"], document = local.rcp_role_trust_document, description = "Who may assume platform and app roles, whatever their trust policies say" }
     "ec2-baseline"       = { type = "DECLARATIVE_POLICY_EC2", targets = ["root"], document = local.ec2_declarative_document, description = "IMDSv2, no public AMI or snapshot sharing, no serial console" }
     "ai-opt-out"         = { type = "AISERVICES_OPT_OUT_POLICY", targets = ["root"], document = local.ai_opt_out_document, description = "AWS AI services must not keep content for service improvement" }
     "tags"               = { type = "TAG_POLICY", targets = ["root"], document = local.tag_document, description = "Allowed values for data-classification and backup-tier" }

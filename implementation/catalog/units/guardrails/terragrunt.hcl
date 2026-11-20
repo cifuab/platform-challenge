@@ -16,13 +16,14 @@ dependency "organization" {
 }
 
 inputs = {
-  entity_id       = include.root.locals.id
-  partition       = include.root.locals.partition
-  organization_id = dependency.organization.outputs.organization_id
-  root_id         = dependency.organization.outputs.root_id
-  ou_ids          = dependency.organization.outputs.ou_ids
-  home_region     = include.root.locals.home_region
-  allowed_regions = include.root.locals.allowed_regions
+  entity_id             = include.root.locals.id
+  partition             = include.root.locals.partition
+  organization_id       = dependency.organization.outputs.organization_id
+  management_account_id = include.root.locals.management_account_id
+  root_id               = dependency.organization.outputs.root_id
+  ou_ids                = dependency.organization.outputs.ou_ids
+  home_region           = include.root.locals.home_region
+  allowed_regions       = include.root.locals.allowed_regions
   backup = {
     backup_account_id  = dependency.organization.outputs.account_ids["backup"]
     local_vault_name   = include.root.locals.names.local_vault
