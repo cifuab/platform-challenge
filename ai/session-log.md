@@ -90,3 +90,19 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
 
   *Change:* lengthen the domain instead, and give both entities the same domain. Each negative test
   now asserts the specific error message, so a test can't pass because a *different* guard fired.
+
+## Phase 3: Terraform modules
+
+- **[wrong] Mock overrides at plan time.** The first `organization` tests assumed that
+  `override_resource` values are visible during `command = plan`. Terraform refused: *"Condition
+  expression could not be evaluated… set `override_during = plan`"*. The error message named the
+  fix. All overrides and mock defaults now set `override_during = plan`. Plan-only is required here
+  because `prevent_destroy` on the org and accounts would block the teardown of an apply-based test.
+- **[verify] Mock providers still validate arguments.** With realistic-looking but wrong OU ids in
+  the overrides (`ou-ab12-prod`), the AWS provider rejected `parent_id` against the real format
+  (`ou-xxxx-xxxxxxxx`). It's a pleasant surprise: the mocked tests also check argument shapes, so
+  test data has to be realistic.
+- **[decision] One provider install for all modules.** On Windows the plugin cache copies the
+  787 MB AWS provider into every module's `.terraform`, because there are no symlinks. That's about
+  7 GB for this repo. The validate script shares one `TF_DATA_DIR` across modules: one install, same
+  results (verified by deleting the module `.terraform` and re-running the tests).
