@@ -135,3 +135,21 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
     Identity Center, IdP), then only PRs". The runbook lists each step.
   - *Lesson:* a headline metric was the most dangerous place for an unchecked AWS assumption. It's
     what the panel would have challenged first.
+- **[wrong → caught in design] Alert patterns that would never fire, or fire on every deploy.**
+  While writing the alert catalog, the AI found three problems in its own first patterns:
+  1. **`anything-but` on `sessionIssuer.userName` doesn't match events where the field is absent**
+     (root, IAM users), so tampering by root would have slipped through. *Fix:* `$or` with an
+     explicit `userIdentity.type: [Root, IAMUser]` branch.
+  2. **The management account forwards the "all accounts" alerts too**, and there the pipeline runs
+     as `platform-apply`, not `platform-org-admin`. Every pipeline change to the org trail would have
+     paged SEV1. *Fix:* both pipeline roles are excluded.
+  3. **A real-time alert on JIT sessions** relied on STS role-assumption events, which may arrive as
+     read-only CloudTrail events, and EventBridge doesn't deliver read-only management events.
+     *Fix:* alert on the SCIM group-membership *write* that grants JIT. Session-level review uses the
+     `30-privileged-sessions` query.
+
+  The catalog header also says that each pattern is exercised in the canary before relying on it.
+- **[wrong] HCL typing, again.** `map(object({ event_pattern = any }))` can't hold patterns of
+  different shapes, because Terraform unifies map element types. *Fix:* Terragrunt passes each
+  pattern JSON-encoded, the module validates it with `jsondecode`, and the tests encode the real
+  catalog the same way.

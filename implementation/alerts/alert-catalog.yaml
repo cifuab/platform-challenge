@@ -1,0 +1,215 @@
+# Every alert the platform raises, identical for every entity (ADR-0007). Changing this file changes
+# on-call, so Platform and Security review it (CODEOWNERS).
+#
+#   severity       SEV1 pages 24/7 (PagerDuty). SEV2 needs action the same business day. SEV3 is visibility.
+#   forward.accounts  Accounts whose default event bus forwards matching events to the entity alert bus:
+#                  all | management | security | log-archive | backup | staging | prod
+#                  GuardDuty, Security Hub and Access Analyzer findings come only from the security
+#                  account (delegated admin), so there are no duplicates.
+#   forward.global The management account also forwards from us-east-1, where global services
+#                  (Organizations, IAM) and most sign-in events are delivered (ADR-0005).
+#   runbook        File in docs/runbooks/. Tests fail if it is missing.
+#   event_pattern  EventBridge pattern. Alerts carry ids/ARNs/time only, never the event payload.
+#
+# Real event delivery for each pattern is exercised in the canary entity (ADR-0008): denied API calls
+# and $or/wildcard matching are verified there, not assumed.
+page_budget:
+  max_sev1_alerts: 8
+
+alerts:
+  root-activity:
+    severity: SEV1
+    summary: The root user of an account was used (sign-in, API call or centralized root session)
+    runbook: root-or-break-glass-used.md
+    forward:
+      accounts: [all]
+      global: true
+    event_pattern:
+      detail-type: ["AWS API Call via CloudTrail", "AWS Console Sign In via CloudTrail"]
+      detail:
+        userIdentity:
+          type: ["Root"]
+
+  break-glass-sign-in:
+    severity: SEV1
+    summary: A break-glass user signed in to the management account
+    runbook: root-or-break-glass-used.md
+    forward:
+      accounts: [management]
+      global: true
+    event_pattern:
+      detail-type: ["AWS Console Sign In via CloudTrail"]
+      detail:
+        userIdentity:
+          type: ["IAMUser"]
+          arn: [{ wildcard: "arn:aws:iam::*:user/break-glass/*" }]
+
+  guardrail-tampering:
+    severity: SEV1
+    summary: Someone other than the platform pipeline tried to disable logging, detection, encryption or key protection
+    runbook: guardrail-tampering.md
+    forward:
+      accounts: [all]
+      global: false
+    event_pattern:
+      detail-type: ["AWS API Call via CloudTrail"]
+      detail:
+        eventName:
+          - StopLogging
+          - DeleteTrail
+          - UpdateTrail
+          - PutEventSelectors
+          - DeleteDetector
+          - UpdateDetector
+          - DisassociateFromAdministratorAccount
+          - DisableSecurityHub
+          - BatchDisableStandards
+          - DeleteConfigurationRecorder
+          - StopConfigurationRecorder
+          - DeleteDeliveryChannel
+          - DeleteAnalyzer
+          - DisableEbsEncryptionByDefault
+          - DeletePublicAccessBlock
+          - DeleteAccountPublicAccessBlock
+          - ScheduleKeyDeletion
+          - DisableKey
+          - LeaveOrganization
+        $or:
+          - userIdentity:
+              type: ["Root", "IAMUser"]
+          - userIdentity:
+              sessionContext:
+                sessionIssuer:
+                  userName: [{ anything-but: ["platform-org-admin", "platform-apply"] }]
+
+  access-model-change-outside-pipeline:
+    severity: SEV1
+    summary: Guardrails, accounts or Identity Center access were changed outside the platform pipeline
+    runbook: access-model-change-outside-pipeline.md
+    forward:
+      accounts: [management]
+      global: true
+    event_pattern:
+      detail-type: ["AWS API Call via CloudTrail"]
+      source: ["aws.organizations", "aws.sso"]
+      detail:
+        eventName:
+          - AttachPolicy
+          - DetachPolicy
+          - UpdatePolicy
+          - DeletePolicy
+          - DisablePolicyType
+          - MoveAccount
+          - RemoveAccountFromOrganization
+          - DeregisterDelegatedAdministrator
+          - CreateAccountAssignment
+          - DeleteAccountAssignment
+          - CreatePermissionSet
+          - UpdatePermissionSet
+          - PutInlinePolicyToPermissionSet
+          - AttachManagedPolicyToPermissionSet
+        $or:
+          - userIdentity:
+              type: ["Root", "IAMUser"]
+          - userIdentity:
+              sessionContext:
+                sessionIssuer:
+                  userName: [{ anything-but: ["platform-org-admin", "platform-apply"] }]
+
+  guardduty-high:
+    severity: SEV1
+    summary: GuardDuty raised a high or critical finding (severity 7+)
+    runbook: guardduty-high-finding.md
+    forward:
+      accounts: [security]
+      global: false
+    event_pattern:
+      source: ["aws.guardduty"]
+      detail-type: ["GuardDuty Finding"]
+      detail:
+        severity: [{ numeric: [">=", 7] }]
+
+  audit-log-delivery-gap:
+    severity: SEV1
+    summary: No CloudTrail log reached the WORM archive for an hour (evidence gap)
+    runbook: audit-log-delivery-gap.md
+    forward:
+      accounts: [log-archive]
+      global: false
+    event_pattern:
+      source: ["aws.cloudwatch"]
+      detail-type: ["CloudWatch Alarm State Change"]
+      detail:
+        alarmName: ["platform-audit-log-delivery-gap"]
+        state:
+          value: ["ALARM"]
+
+  securityhub-critical:
+    severity: SEV2
+    summary: Security Hub reported a new critical finding
+    runbook: securityhub-critical-finding.md
+    forward:
+      accounts: [security]
+      global: false
+    event_pattern:
+      source: ["aws.securityhub"]
+      detail-type: ["Security Hub Findings - Imported"]
+      detail:
+        findings:
+          Severity:
+            Label: ["CRITICAL"]
+          Workflow:
+            Status: ["NEW"]
+          RecordState: ["ACTIVE"]
+
+  external-access-found:
+    severity: SEV2
+    summary: A resource is shared outside the entity (IAM Access Analyzer, zone of trust = organization)
+    runbook: external-access-found.md
+    forward:
+      accounts: [security]
+      global: false
+    event_pattern:
+      source: ["aws.access-analyzer"]
+      detail-type: ["Access Analyzer Finding"]
+      detail:
+        status: ["ACTIVE"]
+
+  backup-or-restore-failed:
+    severity: SEV2
+    summary: A backup, copy or restore-test job failed (recovery evidence at risk)
+    runbook: backup-or-restore-failed.md
+    forward:
+      accounts: [all]
+      global: false
+    event_pattern:
+      source: ["aws.backup"]
+      detail-type: ["Backup Job State Change", "Copy Job State Change", "Restore Job State Change"]
+      detail:
+        state: ["FAILED", "ABORTED", "EXPIRED"]
+
+  jit-or-group-membership-change:
+    severity: SEV3
+    summary: IdP group membership changed through SCIM (JIT elevation granted or revoked)
+    runbook: jit-elevation.md
+    forward:
+      accounts: [management]
+      global: false
+    event_pattern:
+      detail-type: ["AWS API Call via CloudTrail"]
+      source: ["aws.identitystore"]
+      detail:
+        eventName: ["CreateGroupMembership", "DeleteGroupMembership"]
+
+  guardduty-medium:
+    severity: SEV3
+    summary: GuardDuty raised a medium finding (severity 4 to 6.9), reviewed in the weekly digest
+    runbook: guardduty-high-finding.md
+    forward:
+      accounts: [security]
+      global: false
+    event_pattern:
+      source: ["aws.guardduty"]
+      detail-type: ["GuardDuty Finding"]
+      detail:
+        severity: [{ numeric: [">=", 4, "<", 7] }]
