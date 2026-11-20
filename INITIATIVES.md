@@ -27,7 +27,7 @@ What "faster, cheaper, safer" means here (the scoreboard for each new entity):
 | Cheaper | Platform engineer-days to create the entity | build cost | **≤ 3 days** |
 | Cheaper | Platform pages per entity per week | baseline | **flat or falling** as entities grow |
 | Safer | Baseline controls live, with evidence, on day 0 | 100% | 100% |
-| Safer | Manual steps to create an entity | ≤ 3 | **1** (management-account sign-up) |
+| Safer | Manual steps to create an entity | 1 ceremony + fixes | **1 setup ceremony (~2 h)**, then everything is a PR |
 | Safer | Drift between entities (nightly plan) | 0 | 0 |
 
 Two observations drive everything below:
@@ -64,8 +64,14 @@ hand-built controls.
   - alerts routed to the single Platform on-call.
 
   Blueprint releases reach a synthetic **canary entity** first.
-- **Outcome.** Country N needs one manual step (the account sign-up ceremony) plus one PR. Every
-  entity is identical by construction. DORA-style evidence exists from day 0.
+- **Outcome.** Country N needs one documented setup ceremony of about 2 hours, covering the steps AWS
+  offers no API for:
+  - management-account sign-up and root MFA;
+  - enabling the IAM Identity Center organization instance;
+  - connecting the IdP.
+
+  After that, one PR does the rest. Every entity is identical by construction. DORA-style evidence
+  exists from day 0.
 - **Effort.** Medium to large: about 2 engineers × 6 weeks to v1, including the canary entity and
   entity #1 non-prod. After that, 1–3 engineer-days per new entity.
 - **Unblocks.**
@@ -86,7 +92,7 @@ hand-built controls.
 - **How we know it worked.**
   - *Platform:*
     - entity #2 takes ≤ 2 weeks and ≤ 3 engineer-days;
-    - one manual step;
+    - one setup ceremony (~2 h), then only PRs;
     - zero drift in the nightly plans;
     - 100% of baseline controls have an evidence link on day 0;
     - weekly restore tests pass.

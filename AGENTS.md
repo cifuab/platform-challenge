@@ -2,8 +2,9 @@
 
 This repository holds the **Entity Factory**. It is the platform blueprint that stands up a new
 regulated entity (one country = one legal entity = **one AWS Organization**) from a single
-`entity.yaml` file and one pull request. It is also the submission for the seQura Senior
-Platform Engineer challenge. See [README.md](README.md).
+`entity.yaml` file and one pull request, after a short setup ceremony for the steps AWS has no API
+for. It is also the submission for the seQura Senior Platform Engineer challenge. See
+[README.md](README.md).
 
 This file is the **single source of truth** for agent behaviour in this repo:
 

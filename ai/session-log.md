@@ -125,3 +125,13 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
 
   It ran the suite after each one: `Failure! 11 passed, 1 failed` every time, each caught by the test
   written for it. The file was reverted with `git checkout`.
+- **[wrong] "One manual step per entity" overclaimed automation.** `INITIATIVES.md` and ADR-0001
+  promised that signing up the management account would be the only manual step. Before writing the
+  identity module, the AI checked the
+  [IAM Identity Center `CreateInstance` API](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_CreateInstance.html).
+  The API *rejects* requests made in an organization management account. The organization instance
+  must be enabled in the console, and connecting the IdP (SAML + SCIM) is console work too.
+  - *Change:* the claim is now "one documented setup ceremony of about 2 hours (sign-up, root MFA,
+    Identity Center, IdP), then only PRs". The runbook lists each step.
+  - *Lesson:* a headline metric was the most dangerous place for an unchecked AWS assumption. It's
+    what the panel would have challenged first.

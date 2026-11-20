@@ -46,9 +46,14 @@ everything that has administrative power over it. The business adds an entity ev
 - There's no native cross-org aggregation for Security Hub or GuardDuty, so detection is routed per
   entity to the single on-call rotation (ADR-0007). A group-level posture or cost view needs an
   export, which is later work.
-- One manual step per entity remains: signing up the management account (root email on an
-  entity-owned mailbox, hardware MFA, credentials sealed). See
-  [runbooks/new-entity.md](../runbooks/new-entity.md).
+- One manual setup ceremony per entity remains, about 2 hours, covering what AWS offers no API for:
+  - **sign up the management account:** root email on an entity-owned mailbox, hardware MFA,
+    credentials sealed;
+  - **enable the IAM Identity Center organization instance:** `CreateInstance` is rejected in a
+    management account;
+  - **connect the corporate IdP** (SAML + SCIM).
+
+  See [runbooks/new-entity.md](../runbooks/new-entity.md).
 - New organizations start with a low account quota and limits on concurrent account creation. Raising
   the quota is part of the bootstrap runbook.
 - Shared tools (GitHub, IdP, PagerDuty) sit outside every org. They are recorded as ICT services in
