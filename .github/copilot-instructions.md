@@ -9,7 +9,8 @@ short version, for inline suggestions and Copilot code review:
 - Use no hard-coded account IDs, regions or org IDs. Values come from `entity.yaml` through Terragrunt.
 - Never weaken an SCP, RCP, bucket policy, Object Lock, Vault Lock or permission set to make
   something pass. Flag it and propose an ADR.
-- SCP and RCP documents stay ≤ 5,120 characters, with ≤ 5 policies per target. The RCP must not deny
+- Policy limits (tests enforce them): SCP ≤ 10,240 characters and ≤ 10 per target. RCP ≤ 5,120
+  characters and ≤ 5 per target, where `RCPFullAWSAccess` counts. The RCP must not deny
   `sts:AssumeRoleWithWebIdentity` / `sts:AssumeRoleWithSAML`.
 - Read-only roles must not read customer data (explicit data-plane deny).
 - In code review, flag any change that adds a human write path to Prod, a `count` on named

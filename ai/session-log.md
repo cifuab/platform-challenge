@@ -41,3 +41,39 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
 - **[decision] Commit identity.** The AI noticed that the global git identity on this machine is a
   work identity and asked which one to use for an external job-application repo. I picked a personal
   one, set repo-locally. My first answer was ambiguous ("yes"); the AI asked again instead of guessing.
+
+## Phase 1: verification before writing guardrails
+
+- **[wrong] Policy limits written from memory into the agent instructions.** The first `AGENTS.md`
+  said SCPs and RCPs are both limited to "5,120 characters and 5 per target". Before writing the
+  guardrails module, the AI scraped the
+  [Organizations quotas page](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html).
+  Today **SCPs allow 10,240 characters and 10 per target**. RCPs are still 5,120 characters and 5 per
+  target, with `RCPFullAWSAccess` counting. Declarative, backup and tag policies allow 10,000; AI
+  opt-out allows 2,500.
+  - *How it was noticed:* rule 4 ("verify, don't remember") applied to the AI's own instructions
+    file.
+  - *Change:* fixed `AGENTS.md` and `.github/copilot-instructions.md`. The guardrails tests assert the
+    per-type limits, so a wrong number fails CI instead of living in a markdown file.
+  - *Lesson:* agent instruction files rot like code, and the facts in them need tests too.
+- **[verify] DORA article numbers.** EUR-Lex returns an empty 202 (bot protection) to scripted
+  requests. Article titles and text were checked on a mirror of the final text of Regulation (EU)
+  2022/2554. Art. 9(4)(c)–(e) covers access, authentication and keys, and change management.
+  Art. 12(2)–(3) covers periodic restore testing and segregated restore systems. Art. 17–19 cover
+  incidents.
+  - The RTS (EU) 2024/1774 article numbers *could not* be verified offline. The controls matrix
+    therefore maps controls at DORA-article level and marks the RTS mapping "to confirm with
+    Compliance" instead of guessing numbers.
+- **[verify] SCP building blocks.** The region-deny `NotAction` list and the "deny root except" pattern
+  come from the official
+  [aws-samples/service-control-policy-examples](https://github.com/aws-samples/service-control-policy-examples)
+  repo. The `aws:AssumedRoot` condition key exists (IAM global condition keys page), so centralized
+  root sessions can be told apart from root credentials. The EC2 declarative policy and backup
+  policy syntax come from the current Organizations docs.
+- **[decision] Checkov gets its own venv.** `pip` could not resolve `checkov==3.4.6` (which pins
+  `packaging<24`) together with `pytest==9.2.0`. The AI proposed isolating Checkov in
+  `.venv-checkov` instead of downgrading pytest; I agreed.
+- **[wrong] Checksum parsing in the bootstrap script.** The first version of
+  `bootstrap-tools.ps1` treated GitHub's `SHA256SUMS` response as text, but it's served as
+  `application/octet-stream` (`byte[]`). The script found no expected hash and refused the binary.
+  It failed closed, which is correct. The AI inspected the response type and fixed the decoding.

@@ -84,8 +84,14 @@ Do not fork these rules into tool-specific files. Link to this file instead.
 
 ## Security conventions (the tests enforce most of these)
 
-- SCP and RCP documents stay **≤ 5,120 characters** minified. **≤ 5 policies per target**, counting the
-  AWS-managed `FullAWSAccess` / `RCPFullAWSAccess`.
+- Organizations policy limits, verified on 2026-11-20 against the
+  [Organizations quotas page](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html).
+  `modules/guardrails` tests enforce them:
+  - **SCP:** ≤ 10,240 characters, ≤ 10 attached per root/OU/account (the AWS-managed
+    `FullAWSAccess` counts).
+  - **RCP:** ≤ 5,120 characters, ≤ 5 attached per target (`RCPFullAWSAccess` is always attached
+    and counts).
+  - **Declarative EC2, backup and tag policies:** ≤ 10,000 characters. **AI opt-out:** ≤ 2,500.
 - The RCP identity perimeter never denies `sts:AssumeRoleWithWebIdentity` or
   `sts:AssumeRoleWithSAML`: that would break GitHub OIDC and Identity Center.
 - Region residency applies to **every** principal, including the platform pipeline. Only global
