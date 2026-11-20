@@ -195,6 +195,9 @@ resource "aws_iam_group" "break_glass" {
 }
 
 resource "aws_iam_group_policy" "break_glass" {
+  # checkov:skip=CKV_AWS_62:Break-glass is administrator by definition (ADR-0004); usable only with MFA and every sign-in pages SEV1
+  # checkov:skip=CKV_AWS_63:Break-glass administrator (see CKV_AWS_62)
+  # checkov:skip=CKV2_AWS_40:Break-glass administrator (see CKV_AWS_62)
   name  = "administer-only-with-mfa"
   group = aws_iam_group.break_glass.name
   policy = jsonencode({
@@ -210,6 +213,7 @@ resource "aws_iam_group_policy" "break_glass" {
 }
 
 resource "aws_iam_user" "break_glass" {
+  # checkov:skip=CKV_AWS_273:Documented exception to SSO-only access: break-glass must work when Identity Center or the IdP is down (ADR-0004)
   for_each = toset(var.break_glass_users)
 
   name          = each.key
@@ -232,4 +236,6 @@ resource "aws_iam_account_password_policy" "this" {
   require_symbols                = true
   allow_users_to_change_password = true
   password_reuse_prevention      = 24
+  # Matches the quarterly break-glass test, which rotates the sealed passwords.
+  max_password_age = 90
 }

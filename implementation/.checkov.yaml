@@ -1,0 +1,9 @@
+# Checkov runs over the modules and the bootstrap (directories are passed by scripts/validate.*).
+# Every suppression lives inline in the resource (# checkov:skip=<id>:<reason>), so the reason sits
+# next to the code it excuses. None is global.
+framework:
+  - terraform
+skip-path:
+  - tests
+compact: true
+quiet: true

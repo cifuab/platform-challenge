@@ -1,0 +1,119 @@
+name: drift
+
+# Nightly read-only plan of every entity. Any change that didn't come through the pipeline opens (or
+# updates) an issue labelled "drift" and the entity, handled with docs/runbooks/drift-detected.md.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  entities:
+    runs-on: ubuntu-latest
+    outputs:
+      entities: ${{ steps.list.outputs.entities }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: list
+        run: |
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import json
+          import pathlib
+          entities = sorted(path.parent.name for path in pathlib.Path("implementation/entities").glob("*/entity.yaml"))
+          print("entities=" + json.dumps(entities))
+          PY
+
+  drift:
+    needs: entities
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        entity: ${{ fromJSON(needs.entities.outputs.entities) }}
+    env:
+      ENTITY: ${{ matrix.entity }}
+      ENTITY_FACTORY_MODE: plan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: bash implementation/scripts/bootstrap-tools.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Read entity metadata
+        id: entity
+        run: |
+          .venv/bin/python - <<'PY' >> "${GITHUB_OUTPUT}"
+          import os
+          import yaml
+          with open(f"implementation/entities/{os.environ['ENTITY']}/entity.yaml", encoding="utf-8") as handle:
+              entity = yaml.safe_load(handle)
+          print(f"home_region={entity['regions']['home']}")
+          print(f"management_account_id={entity['management_account_id']}")
+          PY
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ steps.entity.outputs.management_account_id }}:role/platform-plan
+          role-session-name: drift-${{ matrix.entity }}-${{ github.run_id }}
+          aws-region: ${{ steps.entity.outputs.home_region }}
+
+      - name: Detect drift
+        id: drift
+        working-directory: implementation/entities/${{ matrix.entity }}
+        run: |
+          ../../../.tools/terragrunt stack generate --non-interactive
+          set +e
+          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- plan -detailed-exitcode -no-color > drift.log 2>&1
+          code=$?
+          set -e
+          echo "exit_code=${code}" >> "${GITHUB_OUTPUT}"
+          grep -E 'Plan:|No changes|Error' drift.log || true
+          if [[ "${code}" -ne 0 && "${code}" -ne 2 ]]; then
+            exit "${code}"
+          fi
+
+      - name: Open or update the drift issue
+        if: steps.drift.outputs.exit_code == '2'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const entity = process.env.ENTITY;
+            const title = `Drift detected in entity ${entity}`;
+            const body = `The nightly plan found changes that did not come through the pipeline (run ${context.runId}). Follow docs/runbooks/drift-detected.md.`;
+            const { owner, repo } = context.repo;
+            const { data: open } = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: 'drift' });
+            const existing = open.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body, labels: ['drift', `entity:${entity}`] });
+            }

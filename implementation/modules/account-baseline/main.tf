@@ -108,6 +108,7 @@ resource "aws_iam_role_policy" "config_delivery" {
 }
 
 resource "aws_config_configuration_recorder" "this" {
+  # checkov:skip=CKV2_AWS_48:All supported resources are recorded; global resources only in the home region to avoid duplicate configuration items
   for_each = local.regions
 
   region   = each.key
@@ -232,6 +233,15 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_policy" "workload_boundary" {
+  # checkov:skip=CKV_AWS_62:A permissions boundary is a ceiling, not a grant; Allow * plus explicit denies is the documented pattern (SCPs still apply)
+  # checkov:skip=CKV_AWS_63:Permissions boundary ceiling (see CKV_AWS_62)
+  # checkov:skip=CKV_AWS_286:Escalation is prevented by the RolesMustKeepThisBoundary and BoundaryCannotBeRemoved statements
+  # checkov:skip=CKV_AWS_287:Permissions boundary ceiling (see CKV_AWS_62)
+  # checkov:skip=CKV_AWS_288:Permissions boundary ceiling; the RCP data perimeter prevents exfiltration outside the entity
+  # checkov:skip=CKV_AWS_289:Permissions boundary ceiling (see CKV_AWS_62)
+  # checkov:skip=CKV_AWS_290:Permissions boundary ceiling (see CKV_AWS_62)
+  # checkov:skip=CKV_AWS_355:Permissions boundary ceiling (see CKV_AWS_62)
+  # checkov:skip=CKV2_AWS_40:Permissions boundary ceiling; platform roles and the boundary itself are explicitly denied
   for_each = local.is_workload ? toset(["boundary"]) : toset([])
 
   name        = "platform-workload-boundary"

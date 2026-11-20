@@ -1,0 +1,116 @@
+name: apply
+
+# Applies run only from main, one entity at a time, behind the GitHub Environment "<entity>-apply"
+# (required reviewers). The approval record is the change-management evidence (DORA Art. 9(4)(e)).
+# Shared blueprint changes apply to the canary only; other entities get them by explicit rollout
+# (workflow_dispatch) after the canary has soaked (ADR-0008).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "implementation/**"
+  workflow_dispatch:
+    inputs:
+      entity:
+        description: Entity to roll the current blueprint out to (after the canary soaked)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apply
+  cancel-in-progress: false
+
+jobs:
+  affected:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      entities: ${{ steps.affected.outputs.entities }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: affected
+        run: python3 implementation/scripts/affected_entities.py --mode apply --base "${BEFORE_SHA}" >> "${GITHUB_OUTPUT}"
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+
+  apply:
+    needs: affected
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.affected.result == 'success' && needs.affected.outputs.entities != '[]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: ${{ matrix.entity }}-apply
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        entity: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.entity)) || fromJSON(needs.affected.outputs.entities) }}
+    env:
+      ENTITY: ${{ matrix.entity }}
+      ENTITY_FACTORY_MODE: apply
+      PAGERDUTY_ENABLED: ${{ vars.PAGERDUTY_ENABLED }}
+      TF_VAR_pagerduty_endpoint: ${{ secrets.PAGERDUTY_ENDPOINT }}
+    steps:
+      - name: Refuse anything that is not an entity id
+        run: |
+          if [[ ! "${ENTITY}" =~ ^[a-z][a-z0-9]{1,7}$ ]]; then
+            echo "invalid entity id '${ENTITY}'"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Entity must exist
+        run: test -f "implementation/entities/${ENTITY}/entity.yaml"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: bash implementation/scripts/bootstrap-tools.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Read entity metadata
+        id: entity
+        run: |
+          .venv/bin/python - <<'PY' >> "${GITHUB_OUTPUT}"
+          import os
+          import yaml
+          with open(f"implementation/entities/{os.environ['ENTITY']}/entity.yaml", encoding="utf-8") as handle:
+              entity = yaml.safe_load(handle)
+          print(f"home_region={entity['regions']['home']}")
+          print(f"management_account_id={entity['management_account_id']}")
+          PY
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ steps.entity.outputs.management_account_id }}:role/platform-apply
+          role-session-name: apply-${{ matrix.entity }}-${{ github.run_id }}
+          aws-region: ${{ steps.entity.outputs.home_region }}
+          role-duration-seconds: 7200
+
+      - name: Apply every unit of the entity (dependency order)
+        working-directory: implementation/entities/${{ matrix.entity }}
+        run: |
+          set -o pipefail
+          ../../../.tools/terragrunt stack generate --non-interactive
+          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- apply -no-color 2>&1 | tee apply.log

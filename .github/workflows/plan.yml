@@ -1,0 +1,120 @@
+name: plan
+
+# Read-only plans for every entity a pull request affects. Credentials: GitHub OIDC -> platform-plan
+# in the entity's management account (no long-lived keys), which reaches member accounts only through
+# platform-readonly and can't read customer data.
+
+on:
+  pull_request:
+    paths:
+      - "implementation/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  affected:
+    runs-on: ubuntu-latest
+    outputs:
+      entities: ${{ steps.affected.outputs.entities }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: affected
+        run: python3 implementation/scripts/affected_entities.py --mode plan --base "${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+  plan:
+    needs: affected
+    if: needs.affected.outputs.entities != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        entity: ${{ fromJSON(needs.affected.outputs.entities) }}
+    env:
+      ENTITY: ${{ matrix.entity }}
+      ENTITY_FACTORY_MODE: plan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: bash implementation/scripts/bootstrap-tools.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Read entity metadata
+        id: entity
+        run: |
+          .venv/bin/python - <<'PY' >> "${GITHUB_OUTPUT}"
+          import os
+          import yaml
+          with open(f"implementation/entities/{os.environ['ENTITY']}/entity.yaml", encoding="utf-8") as handle:
+              entity = yaml.safe_load(handle)
+          print(f"home_region={entity['regions']['home']}")
+          print(f"management_account_id={entity['management_account_id']}")
+          PY
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ steps.entity.outputs.management_account_id }}:role/platform-plan
+          role-session-name: plan-${{ matrix.entity }}-${{ github.run_id }}
+          aws-region: ${{ steps.entity.outputs.home_region }}
+
+      - name: Plan every unit of the entity
+        working-directory: implementation/entities/${{ matrix.entity }}
+        run: |
+          set -o pipefail
+          ../../../.tools/terragrunt stack generate --non-interactive
+          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- plan -no-color 2>&1 | tee plan.log
+
+      - name: Job summary
+        if: always()
+        working-directory: implementation/entities/${{ matrix.entity }}
+        run: |
+          {
+            echo "### Plan for \`${ENTITY}\`"
+            echo '```'
+            grep -E 'Plan:|No changes|Error' plan.log || true
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Comment on the pull request
+        if: always()
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const path = `implementation/entities/${process.env.ENTITY}/plan.log`;
+            const log = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : 'plan did not run';
+            const lines = log.split('\n').filter((line) => /Plan:|No changes|Error/.test(line)).slice(0, 60);
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `#### Plan: \`${process.env.ENTITY}\`\n\`\`\`\n${lines.join('\n') || 'no summary lines'}\n\`\`\`\nFull output: job summary of run ${context.runId}.`,
+            });

@@ -180,6 +180,9 @@ resource "aws_kms_alias" "audit" {
 # WORM archive bucket (log-archive account)
 # ---------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket" "audit" {
+  # checkov:skip=CKV_AWS_144:Data residency: copies to another region are decided per entity (regions.dr, ADR-0005)
+  # checkov:skip=CKV_AWS_18:Reads of the archive are logged as CloudTrail data events (stronger than S3 server access logs)
+  # checkov:skip=CKV2_AWS_62:Delivery is monitored through request metrics; no event-driven consumers
   bucket              = local.bucket_name
   object_lock_enabled = true
   force_destroy       = false
@@ -272,6 +275,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "audit" {
 }
 
 resource "aws_s3_bucket_policy" "audit" {
+  # checkov:skip=CKV_AWS_70:Principal * only in Deny statements and in the Config-recorder allow, which is constrained by aws:PrincipalOrgID and aws:PrincipalArn
   bucket = aws_s3_bucket.audit.id
   policy = jsonencode(local.bucket_policy)
 
@@ -282,6 +286,8 @@ resource "aws_s3_bucket_policy" "audit" {
 # Organization trail (management account)
 # ---------------------------------------------------------------------------------------------------
 resource "aws_cloudtrail" "org" {
+  # checkov:skip=CKV_AWS_252:Delivery is monitored with an S3 request-metric alarm; per-file SNS notifications would only add noise
+  # checkov:skip=CKV2_AWS_10:EventBridge receives CloudTrail events natively for alerting; CloudWatch Logs would duplicate cost without adding evidence
   provider = aws.management
 
   name                          = local.trail_name
@@ -368,6 +374,10 @@ resource "aws_cloudwatch_metric_alarm" "delivery_gap" {
 # Auditor self-service: Athena over the archive (log-archive account)
 # ---------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket" "query_results" {
+  # checkov:skip=CKV_AWS_144:Data residency (ADR-0005); results are disposable and expire after 30 days
+  # checkov:skip=CKV_AWS_18:Queries are logged by Athena/CloudTrail; results are disposable
+  # checkov:skip=CKV_AWS_21:Query results are disposable and expire after 30 days
+  # checkov:skip=CKV2_AWS_62:No event-driven consumers
   bucket        = local.results_bucket
   force_destroy = false
 }

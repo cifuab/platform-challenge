@@ -1,0 +1,17 @@
+# Platform owns the blueprint. Security co-owns guardrails, identity, the audit trail and alerting.
+# Compliance co-owns what changes evidence or residency: approved regions, retention, the controls matrix.
+*                                               @example-org/platform
+
+/implementation/modules/guardrails/             @example-org/platform @example-org/security
+/implementation/modules/identity/               @example-org/platform @example-org/security
+/implementation/modules/audit-trail/            @example-org/platform @example-org/security @example-org/compliance
+/implementation/modules/backup/                 @example-org/platform @example-org/compliance
+/implementation/alerts/                         @example-org/platform @example-org/security
+/implementation/bootstrap/                      @example-org/platform @example-org/security
+
+/implementation/entities/approved-regions.yaml  @example-org/compliance @example-org/platform
+/implementation/entities/*/entity.yaml          @example-org/platform @example-org/compliance
+/implementation/docs/controls-matrix.md         @example-org/compliance @example-org/platform
+
+/AGENTS.md                                      @example-org/platform
+/ai/                                            @example-org/platform
