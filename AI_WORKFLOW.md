@@ -57,7 +57,7 @@ The evidence for everything below is in the append-only [session log](ai/session
 
 **The one that taught me the most: everything was green, and the pipeline could never have run.**
 
-After about 35 commits, every offline check passed. Then the independent reviewers read the
+After 24 commits, every offline check passed. Then the independent reviewers read the
 *runtime path* rather than the code:
 
 - The deploy jobs ran a bootstrap script that calls `tflint`, which only the validate job installs.
