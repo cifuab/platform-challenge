@@ -1,0 +1,34 @@
+# Entity #1 (illustrative): the first regulated country, live in month 6.
+schema_version: 1
+id: de
+legal_name: Example Payments Deutschland GmbH (illustrative)
+country: DE
+stage: production
+blueprint_version: v1.0.0
+partition: aws
+
+regions:
+  home: eu-central-1
+  allowed: [eu-central-1]
+  dr: null
+
+compliance:
+  regulator: BaFin (illustrative)
+  log_retention_years: 7
+  object_lock_mode: COMPLIANCE
+  backup:
+    critical: { local_days: 35, central_days: 90 }
+    standard: { local_days: 14, central_days: 35 }
+
+contacts:
+  root_email_local_part: aws-root
+  email_domain: de.example.com
+  security_email: security@de.example.com
+
+github:
+  org: example-org
+  platform_repo: entity-factory
+  product_repos: [payments-api, backoffice, event-workers]
+
+network:
+  supernet: 10.16.0.0/14

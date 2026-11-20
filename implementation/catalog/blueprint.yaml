@@ -1,0 +1,22 @@
+# The account layout every entity gets (ADR-0001). It's identical for all entities by design.
+# Changing it is a blueprint release (ADR-0008). Read by root.hcl (Terragrunt) and by the Python
+# checks in scripts/entity_factory.py.
+#
+# The management account is not listed: it is signed up manually (runbooks/new-entity.md) and
+# holds only the org, billing, Identity Center, the org trail and break-glass users.
+accounts:
+  security:
+    ou: Security
+    purpose: Delegated admin for GuardDuty, Security Hub, Config and Access Analyzer; entity alert bus
+  log-archive:
+    ou: Security
+    purpose: Org CloudTrail and Config archive with S3 Object Lock; Athena for auditors
+  backup:
+    ou: Security
+    purpose: Central backup vault with Vault Lock and weekly restore tests
+  staging:
+    ou: NonProd
+    purpose: Pre-production workloads; no customer data
+  prod:
+    ou: Prod
+    purpose: Production workloads and customer data

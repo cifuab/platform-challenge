@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/entity-factory/entity.schema.json",
+  "title": "Regulated entity definition",
+  "description": "Everything that differs between regulated entities. Everything else is the blueprint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "legal_name",
+    "country",
+    "stage",
+    "blueprint_version",
+    "partition",
+    "regions",
+    "compliance",
+    "contacts",
+    "github",
+    "network"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": {
+      "description": "Short, stable id used in every resource name. Never changes after creation.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,7}$"
+    },
+    "legal_name": { "type": "string", "minLength": 3, "maxLength": 120 },
+    "country": {
+      "description": "ISO 3166-1 alpha-2. The canary uses the user-assigned code XX.",
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    },
+    "stage": {
+      "description": "canary = synthetic ring-0 entity without customer data (ADR-0008).",
+      "enum": ["canary", "production"]
+    },
+    "blueprint_version": {
+      "description": "Git tag of the blueprint this entity runs (ADR-0008).",
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "partition": {
+      "description": "AWS partition. Only the commercial partition is supported in v1.",
+      "enum": ["aws"]
+    },
+    "regions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["home", "allowed"],
+      "properties": {
+        "home": { "$ref": "#/$defs/region" },
+        "allowed": {
+          "description": "Regions approved by Compliance for this entity. Enforced by SCP for every principal.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/region" }
+        },
+        "dr": {
+          "description": "Optional approved region for cross-region backup copies.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/region" }]
+        }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["regulator", "log_retention_years", "object_lock_mode", "backup"],
+      "properties": {
+        "regulator": { "type": "string", "minLength": 2 },
+        "log_retention_years": {
+          "description": "Object Lock default retention for audit logs. COMPLIANCE mode cannot be shortened later (ADR-0003).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "object_lock_mode": { "enum": ["COMPLIANCE", "GOVERNANCE"] },
+        "backup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["critical", "standard"],
+          "properties": {
+            "critical": {
+              "description": "Daily + continuous backups. Continuous (PITR) recovery points are limited to 35 days.",
+              "$ref": "#/$defs/backupTier",
+              "properties": { "local_days": { "maximum": 35 } }
+            },
+            "standard": { "$ref": "#/$defs/backupTier" }
+          }
+        }
+      }
+    },
+    "contacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root_email_local_part", "email_domain", "security_email"],
+      "properties": {
+        "root_email_local_part": {
+          "description": "Local part of the entity-owned mailbox for account root emails. Accounts use plus-addressing: <local>+<id>-<account>@<domain>.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{1,30}$"
+        },
+        "email_domain": {
+          "type": "string",
+          "pattern": "^([a-z0-9-]+\\.)+[a-z]{2,}$"
+        },
+        "security_email": { "type": "string", "pattern": "^[^@\\s]+@([a-z0-9-]+\\.)+[a-z]{2,}$" }
+      }
+    },
+    "github": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["org", "platform_repo", "product_repos"],
+      "properties": {
+        "org": { "$ref": "#/$defs/githubName" },
+        "platform_repo": { "$ref": "#/$defs/githubName" },
+        "product_repos": {
+          "description": "Repositories allowed to deploy into this entity's workload accounts (one deploy role each).",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/githubName" }
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supernet"],
+      "properties": {
+        "supernet": {
+          "description": "Reserved IPv4 supernet for this entity (ADR-0009). Must not overlap other entities.",
+          "type": "string",
+          "pattern": "^10\\.([0-9]{1,3})\\.0\\.0/(1[2-6])$"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "description": "Production entities must use COMPLIANCE-mode locks and keep logs for at least 5 years.",
+      "if": { "properties": { "stage": { "const": "production" } } },
+      "then": {
+        "properties": {
+          "compliance": {
+            "properties": {
+              "object_lock_mode": { "const": "COMPLIANCE" },
+              "log_retention_years": { "minimum": 5 }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "region": {
+      "type": "string",
+      "pattern": "^[a-z]{2}-[a-z]+-[0-9]$"
+    },
+    "githubName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
+    },
+    "backupTier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["local_days", "central_days"],
+      "properties": {
+        "local_days": { "type": "integer", "minimum": 7, "maximum": 365 },
+        "central_days": { "type": "integer", "minimum": 7, "maximum": 3650 }
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+# Entity #2 (illustrative, next quarter): a country with no AWS Region of its own, so the regulator
+# approves EU regions abroad. It shows the "approved region" concept and an optional DR region.
+schema_version: 1
+id: nl
+legal_name: Example Payments Nederland B.V. (illustrative)
+country: NL
+stage: production
+blueprint_version: v1.0.0
+partition: aws
+
+regions:
+  home: eu-central-1
+  allowed: [eu-central-1, eu-west-1]
+  dr: eu-west-1
+
+compliance:
+  regulator: DNB (illustrative)
+  log_retention_years: 7
+  object_lock_mode: COMPLIANCE
+  backup:
+    critical: { local_days: 35, central_days: 90 }
+    standard: { local_days: 14, central_days: 35 }
+
+contacts:
+  root_email_local_part: aws-root
+  email_domain: nl.example.com
+  security_email: security@nl.example.com
+
+github:
+  org: example-org
+  platform_repo: entity-factory
+  product_repos: [payments-api, backoffice, event-workers]
+
+network:
+  supernet: 10.20.0.0/14

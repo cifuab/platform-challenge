@@ -1,0 +1,35 @@
+# Ring-0 canary entity (ADR-0008): a real but synthetic organization without customer data.
+# Every blueprint release lands here first. GOVERNANCE locks keep it cleanable.
+schema_version: 1
+id: canary
+legal_name: Entity Factory canary (synthetic, no customer data)
+country: XX
+stage: canary
+blueprint_version: v1.0.0
+partition: aws
+
+regions:
+  home: eu-west-1
+  allowed: [eu-west-1]
+  dr: null
+
+compliance:
+  regulator: none (synthetic)
+  log_retention_years: 1
+  object_lock_mode: GOVERNANCE
+  backup:
+    critical: { local_days: 7, central_days: 7 }
+    standard: { local_days: 7, central_days: 7 }
+
+contacts:
+  root_email_local_part: aws-root
+  email_domain: canary.example.com
+  security_email: security@canary.example.com
+
+github:
+  org: example-org
+  platform_repo: entity-factory
+  product_repos: [payments-api]
+
+network:
+  supernet: 10.0.0.0/16

@@ -77,3 +77,16 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
   `bootstrap-tools.ps1` treated GitHub's `SHA256SUMS` response as text, but it's served as
   `application/octet-stream` (`byte[]`). The script found no expected hash and refused the binary.
   It failed closed, which is correct. The AI inspected the response type and fixed the decoding.
+
+## Phase 2: entity contract
+
+- **[wrong] Two negative tests that tested the wrong thing.** The AI re-read its first draft of
+  `test_entities.py` before running it and found two tests that couldn't fail for the reason in
+  their name:
+  - The "account email longer than 64 characters" case lengthened the mailbox local part. The
+    schema's pattern rejects that first, so the length rule was never reached.
+  - The "duplicate account emails" case changed the id but kept a different email domain, so no
+    email could collide.
+
+  *Change:* lengthen the domain instead, and give both entities the same domain. Each negative test
+  now asserts the specific error message, so a test can't pass because a *different* guard fired.

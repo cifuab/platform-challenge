@@ -1,0 +1,11 @@
+# Regions Compliance has approved for regulated entities. Owned by Compliance (see CODEOWNERS).
+# An entity's regions.allowed must be a subset of this list (implementation/tests/test_entities.py).
+# EU member-state regions only. UK (eu-west-2) and Switzerland (eu-central-2) are excluded until
+# Compliance decides on them.
+approved_regions:
+  eu-central-1: Frankfurt (DE)
+  eu-west-1: Ireland (IE)
+  eu-west-3: Paris (FR)
+  eu-north-1: Stockholm (SE)
+  eu-south-1: Milan (IT)
+  eu-south-2: Spain (ES)
