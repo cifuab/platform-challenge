@@ -106,3 +106,22 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
   787 MB AWS provider into every module's `.terraform`, because there are no symlinks. That's about
   7 GB for this repo. The validate script shares one `TF_DATA_DIR` across modules: one install, same
   results (verified by deleting the module `.terraform` and re-running the tests).
+- **[wrong → caught in design] SNS in the RCP identity perimeter.** The first perimeter design put
+  `sns:*` next to S3/SQS/KMS. Before writing the code, the AI walked through how alerts get delivered.
+  Confirming a PagerDuty or email subscription is an *anonymous* `ConfirmSubscription` call, which an
+  identity perimeter denies. Subscriptions would never confirm, and paging would fail silently.
+  - *Change:* SNS gets TLS enforcement in the RCP plus org-scoped topic policies. A test asserts that
+    `sns:*`, `sts:AssumeRoleWithWebIdentity` and `sts:AssumeRoleWithSAML` stay out of the identity
+    perimeter.
+- **[wrong] HCL typing.** The first `guardrails` draft used `for_each` over a map of
+  differently-shaped policy documents, and a conditional between two object types with different
+  attributes. Both are classic Terraform type errors. They were fixed before the first `validate`
+  (`for_each` over keys, and a filtered `for` expression instead of the conditional).
+- **[review] Mutation testing of the guardrail tests.** Green tests prove little if they can't fail.
+  The AI injected three realistic regressions into `guardrails/main.tf`:
+  1. exempting the pipeline from residency;
+  2. putting `sts:AssumeRoleWithWebIdentity` in the RCP;
+  3. exempting `s3:*` from residency.
+
+  It ran the suite after each one: `Failure! 11 passed, 1 failed` every time, each caught by the test
+  written for it. The file was reverted with `git checkout`.
