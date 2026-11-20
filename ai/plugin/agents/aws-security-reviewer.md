@@ -38,6 +38,21 @@ Look for:
    - secrets in logs.
 6. **Secrets:** any secret value in code, tests, state-visible inputs or alert payloads.
 
+Lessons from earlier reviews of this repository. Check each one, every time:
+
+- **A role name is not a control.** For every privileged role, find who can actually *assume* it:
+  its trust policy and the role-trust RCP. Organizations-created roles trust the whole management
+  account.
+- **An alias-based protection needs the alias protected too.** Otherwise "delete the alias, then the
+  key" walks around it.
+- **`ReadOnlyAccess` reads data.** PartiQL, streams, Kinesis, CloudWatch Logs and user pools are all
+  in it. Check the read-only principals against `readers-no-data`.
+- **The management account is outside SCPs.** Anything that relies on an SCP must have another
+  control there: the permission-set denies, bucket policies, alerts.
+- **Blinding is tampering.** Suppression and archive rules, trusted IP lists, automation rules and
+  redirected delivery leave a service "on" but useless.
+- **Unreviewed code runs in PR jobs.** Check what the plan role can write.
+
 For each finding give: severity, `file:line`, the concrete exploit or failure scenario, and a
 specific fix. If a finding depends on AWS behaviour you can't verify from the code, say so instead of
 asserting it. Don't propose weakening a control to fix a test. Don't edit files.

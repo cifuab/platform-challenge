@@ -255,3 +255,11 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
     - the alert heartbeat;
     - restoring RDS and a business workflow;
     - backup coverage.
+- **[decision] Lessons became standing checks, not just fixes.**
+  - A new `pipeline-runtime-reviewer` sub-agent (CI jobs step by step, a new entity's first apply,
+    AWS-side behaviour) now runs in every `/red-team`.
+  - The security reviewer carries this review's lessons as a checklist: role names aren't controls;
+    alias-based protection needs the alias protected; `ReadOnlyAccess` reads data; the management
+    account is outside SCPs; blinding is tampering; PR jobs run unreviewed code.
+  - AI_WORKFLOW.md claimed this reviewer existed before it did. It was caught while checking the note
+    against the repo, and fixed by adding the agent rather than softening the claim.

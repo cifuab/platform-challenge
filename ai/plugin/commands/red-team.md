@@ -1,5 +1,5 @@
 ---
-description: Ask the three reviewer sub-agents to attack a change before a human reviews it
+description: Ask the four reviewer sub-agents to attack a change before a human reviews it
 argument-hint: "<path, PR or topic>"
 ---
 
@@ -9,6 +9,8 @@ conclusions.
 1. Run these sub-agents **in parallel**, giving each only the paths in scope and the question:
    - `aws-security-reviewer`: privilege escalation, guardrail bypass, cross-entity paths, evidence
      integrity, CI risks.
+   - `pipeline-runtime-reviewer`: what happens when it actually runs: CI jobs step by step, a new
+     entity's first apply, AWS-side behaviour and events the offline tests can't see.
    - `compliance-reviewer`: overclaims, evidence gaps, regulatory statements, multi-entity incident
      reality.
    - `product-team-proxy`: day-1 gaps, friction, workarounds, per-country repetition.
