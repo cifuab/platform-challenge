@@ -30,6 +30,20 @@ What "faster, cheaper, safer" means here (the scoreboard for each new entity):
 | Safer | Manual steps to create an entity | 1 ceremony + fixes | **1 setup ceremony (~2 h)**, then everything is a PR |
 | Safer | Drift between entities (nightly plan) | 0 | 0 |
 
+**Day 0** for an entity is the moment its organization trail starts delivering to the WORM archive.
+That happens in the same first pipeline run that creates its empty accounts, and before any product
+team, operator or customer data is let in. What comes before it (the setup ceremony and account
+creation) is evidenced by the signed ceremony checklist and by the management account's CloudTrail
+event history (90 days by default), which the ceremony's last step exports to the archive.
+
+Every control is labelled by how far it has got:
+
+- **designed:** an ADR;
+- **implemented:** code plus offline tests;
+- **exercised:** proven in a live account, by a drill, a restore or an auditor.
+
+Nothing in this repository is *exercised* yet. That starts with the canary entity.
+
 Two observations drive everything below:
 
 1. **We pay for whatever we hand-craft for entity #1 N times**: in build effort, in every audit
@@ -44,6 +58,16 @@ Two observations drive everything below:
 The three initiatives are independent bets. Each can be delivered and measured without the other
 two. A works on its own. B can run on hand-built accounts, at the cost of debt. C can report on
 hand-built controls.
+
+Whichever bet is chosen, entity #1 still needs the same regulatory minimum:
+
+- separate accounts with guardrails;
+- SSO with controlled privileged access;
+- an immutable trail;
+- detection, backups and paging.
+
+Under B or C, that minimum is hand-built once, for one country. Under A, it *is* the product. So the
+real choice is where the two available engineers go first, not whether the baseline exists.
 
 ### A. Entity Factory: the regulated landing zone as a product
 
@@ -74,6 +98,11 @@ hand-built controls.
   exists from day 0.
 - **Effort.** Medium to large: about 2 engineers × 6 weeks to v1, including the canary entity and
   entity #1 non-prod. After that, 1–3 engineer-days per new entity.
+- **Run cost.** People are the dominant cost, and they are what the scoreboard measures.
+  - The AWS cost of an empty entity is small: mostly Config, Security Hub, GuardDuty, KMS keys and
+    log storage. It then grows with workload volume.
+  - Each entity is its own payer, so its real cost is visible from its first invoice. The canary's
+    invoice gives the number before entity #1. I'd quote it from there, not from a guess.
 - **Unblocks.**
   - Product teams get a compliant place to deploy (B needs this).
   - Compliance gets its evidence sources (C needs this).
@@ -85,8 +114,27 @@ hand-built controls.
     views (posture, cost) need extra work later.
   - A blueprint is rigid on purpose. A country with special needs gets an `entity.yaml` setting or
     an ADR, never a fork.
-  - Building the platform before its users exist risks over-building. v1 is the regulatory baseline
-    plus a minimal contract for product teams (account IDs, deploy roles), nothing more.
+  - Building the platform before its users exist risks over-building. Handing over empty accounts
+    risks the opposite: Platform stays on the critical path. v1 is therefore the regulatory baseline
+    plus the **minimum product contract**: what a team needs to build a real service. It is agreed
+    with the pilot team in month 1 and delivered by month 2–3:
+    - account ids and deploy roles;
+    - a VPC per workload account (ADR-0009);
+    - a DNS zone and TLS certificates;
+    - secrets in Secrets Manager under the entity's keys;
+    - data-store modules (RDS/Aurora, SQS, S3) with encryption, a backup tier and audit logging on
+      by default.
+
+    CI templates, runtime and GitOps are B. In this repository, the accounts and roles are
+    implemented, networking is designed, and the rest is the next increment.
+  - The IdP and GitHub are shared by all entities, so they are the one administrative failure
+    domain across entities. Mitigations:
+    - per-entity GitHub Environments and OIDC roles, with required reviewers;
+    - per-entity IdP groups;
+    - phishing-resistant MFA for the admins of both;
+    - break-glass that depends on neither.
+
+    If a regulator asks for full separation, splitting them per entity is a known, contained change.
   - A bad blueprint change has a blast radius that grows with N. The canary entity, rollout rings
     and a test on every guardrail limit it.
 - **How we know it worked.**
@@ -95,7 +143,8 @@ hand-built controls.
     - one setup ceremony (~2 h), then only PRs;
     - zero drift in the nightly plans;
     - 100% of baseline controls have an evidence link on day 0;
-    - weekly restore tests pass.
+    - weekly restore tests pass: S3 in v1, then RDS/Aurora and one business workflow before
+      go-live.
   - *People:*
     - **Compliance runs a mock audit of entity #1** (10 typical auditor questions) using only links
       and saved queries: no screenshots and no Platform engineer in the room.
@@ -174,7 +223,9 @@ hand-built controls.
 - **Cost baseline per entity (FinOps).** Each entity is its own payer, so cost is measurable per
   entity from day 1. The tooling can wait.
 - **Bank file exchange as a platform service** (SFTP, PGP, malware scan). Every country needs it,
-  but it's one module, not an initiative. It's next after networking.
+  but it's one module, not an initiative. The module comes after networking. The bank partner's
+  onboarding (connectivity, key exchange, test cycles) has the longest external lead time in the
+  plan, so that conversation starts in month 1.
 - **Running the new entities inside the existing business's AWS Organization.** Rejected. It's a
   different legal entity, licence and regulator. The existing management account would come into
   scope for every new regulator and become a single point of compromise across entities.
@@ -202,17 +253,20 @@ hand-built controls.
    model and log immutability are expensive to change once customer data and auditors exist.
    Immutable audit logs can't be retrofitted: the evidence window opens on the day the first account
    exists.
-3. **It's the only initiative whose cost per country falls to almost zero.** B scales per service
-   and C per audit. A scales per entity, the same dimension the business plan grows in.
+3. **It's the only initiative whose marginal cost per country falls to a few engineer-days.** B
+   scales per service and C per audit. A scales per entity, the same dimension the business plan
+   grows in.
 4. **It makes the other two smaller.** Every entity emits the same logs, findings, backups and change
    records by construction, so C becomes reporting on top of A. Every entity also has the same
    contract (account names, roles, regions), so B targets one shape instead of N.
 5. **It fits a team of five.** On-call is designed in from day 0:
    - one Platform rotation for all entities;
-   - a fixed catalog of about 10 alerts worth a page;
+   - a fixed catalog of 11 alert types, of which only 6 page (budget: 8);
    - one runbook per alert.
 
-   A fix is made once in the blueprint and every entity gets it.
+   A fix is made once in the blueprint and every entity gets it. Pages still grow with the number of
+   entities, so the budget that matters is **total pages per week across the fleet**
+   ([on-call](implementation/docs/oncall.md)).
 
 ### Why not the other two now
 
@@ -241,14 +295,17 @@ hand-built controls.
 
 ### Timeline sketch for entity #1 (6 months)
 
-| Month | Platform work | Who is involved |
+About 2 Platform engineers work on this at any time. The other 3 run the existing business and carry
+most of its on-call.
+
+| Month | Platform work (≈ 2 engineers) | Who else is involved |
 |---|---|---|
-| 1 | Stakeholder interviews, ADRs, blueprint v0, canary entity | Compliance, Security, pilot team |
-| 2 | Entity #1 non-prod; pilot team deploys hello-world through its deploy role | Pilot team |
-| 3 | Entity #1 prod accounts; Compliance mock audit; B design starts | Compliance, product teams |
-| 4–5 | Networking baseline, bank file exchange, restore drill, then B | Security, bank partner |
-| 6 | Go-live with on-call in place | Everyone |
-| 7–9 | Entity #2 through the factory, measured; C starts | Compliance |
+| 1 | Stakeholder interviews, ADRs, blueprint v0, canary entity. Agree the minimum product contract with the pilot team. **Start bank-partner onboarding.** | Compliance, Security, pilot team, bank partner |
+| 2 | Entity #1 non-prod. Product contract v0: VPC, DNS, TLS, secrets. Pilot team deploys hello-world through its deploy role. | Pilot team |
+| 3 | Entity #1 prod accounts. Data-store modules. Compliance mock audit. B design starts. | Compliance, product teams |
+| 4–5 | Bank file exchange. Restore drills: S3, RDS, one business workflow. Incident-reporting tabletop. Then B. | Security, Compliance, bank partner |
+| 6 | Production-readiness gates pass. Go-live with on-call in place. | Everyone |
+| 7–9 | Entity #2 through the factory, measured. C starts. | Compliance |
 
 ### Assumptions: questions I'd ask the business, and the answer I assumed
 
@@ -259,10 +316,10 @@ hand-built controls.
 | 3 | Is each entity its own AWS customer and payer? (Finance, Legal) | Yes: its own management account and invoice | Org per entity still holds; only the billing setup changes. |
 | 4 | Can group Platform engineers operate the entity's infrastructure? (Compliance, Legal) | Yes, as an intra-group ICT service recorded in each entity's register of information. Privileged access is just-in-time and logged. | Per-entity operators: a much bigger change, so ask this first. |
 | 5 | Which IdP, and does it support time-bound group membership? (IT) | The existing corporate IdP, with SCIM and access requests | Just-in-time access falls back to a short-lived assignment made by the pipeline. |
-| 6 | What are the RTO and RPO per critical function? (Business, Compliance) | RPO ≤ 15 min, RTO ≤ 4 h; at launch one approved region across several AZs | Set `regions.dr` in `entity.yaml` (cross-region backup copies are the next increment). |
+| 6 | What are the RTO and RPO per critical function, and per scenario? (Business, Compliance) | RPO ≤ 15 min and RTO ≤ 4 h for an AZ or data failure, met by point-in-time restore from the local vault. If a whole workload account is lost, the RPO is up to 24 h, because the isolated copy in the backup account is a daily snapshot. At launch: one approved region across several AZs. | Copy more often (hourly rules) or set `regions.dr` in `entity.yaml` for cross-region copies (the next increment). Both are restore-tested before they count. |
 | 7 | Are there cross-entity data flows (group reporting, risk models)? (Data, DPO) | Only aggregated or anonymised exports, designed separately | A new ADR for an export pattern, with explicit perimeter exceptions. |
 | 8 | Which paging tool? (Platform) | PagerDuty, in its EU service region, as in the existing business | Replace one SNS subscription. |
-| 9 | Who approves changes to controls? (Security, Compliance) | Platform and Security approve. Compliance hears about changes through the changelog and reviews material ones. | CODEOWNERS changes. |
+| 9 | Who approves changes to controls? (Security, Compliance) | Platform and Security approve every control change. **Material** changes also need an explicit Compliance approval, enforced by CODEOWNERS paths: regions, retention, the audit trail, backups, the controls matrix. Silence is not acceptance. Everything else is announced in the changelog. | CODEOWNERS changes. |
 | 10 | Can the bank partner exchange files over SFTP with an endpoint per entity? (Business, bank) | Yes, and the data stays in the entity's region | A bank-specific integration module. |
 
 ### Who I'd talk to, before and during the build
@@ -274,6 +331,7 @@ hand-built controls.
 | Pilot product team (public API) | What do you need on day 1 (accounts, deploy role, DNS, secrets)? What would make you work around the platform? | They prove the contract, and they are B's first users later. |
 | Operations (back-office users) | How will ops staff in the new country sign in? Which devices, SSO, working hours? | Identity, and on-call expectations. |
 | Country launch lead | The real dates: licence, bank onboarding, first customer | I plan backwards from them. |
+| Bank partner (technical contact) | Connectivity (SFTP or API), key exchange, test cycles, lead times | It's the longest external dependency, so the conversation starts in month 1. |
 | Finance | Payer, invoicing, cost allocation per entity | Org per entity has billing consequences. |
 | Platform teammates | Who is on call, what can we reuse, what hurts today? | Five people have to be able to run it. |
 
