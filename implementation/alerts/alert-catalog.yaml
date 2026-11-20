@@ -7,14 +7,44 @@
 #                  GuardDuty, Security Hub and Access Analyzer findings come only from the security
 #                  account (delegated admin), so there are no duplicates.
 #   forward.global The management account also forwards from us-east-1, where global services
-#                  (Organizations, IAM) and most sign-in events are delivered (ADR-0005).
+#                  (Organizations, IAM) deliver their events (ADR-0005).
+#   forward.every_region  The management account (outside SCPs) also forwards from every region in
+#                  management_watch_regions: console sign-ins are recorded in the region where they
+#                  happen (regional sign-in endpoints), not only in us-east-1.
+#   forward.home_region_only  Forward only from the home region, for findings that Security Hub already
+#                  aggregates there from the linked regions.
 #   runbook        File in docs/runbooks/. Tests fail if it is missing.
 #   event_pattern  EventBridge pattern. Alerts carry ids/ARNs/time only, never the event payload.
+#
+# Pipeline exclusions match role *names*. That is safe because nobody else can hold them: SCPs protect
+# the platform-* namespace in member accounts, and the PlatformAdmin permission set can't create or
+# assume platform-* roles in the management account (modules/identity). Break-glass users always page.
 #
 # Real event delivery for each pattern is exercised in the canary entity (ADR-0008): denied API calls
 # and $or/wildcard matching are verified there, not assumed.
 page_budget:
   max_sev1_alerts: 8
+
+# Regions enabled by default in every account (no opt-in). Opt-in regions stay disabled, so nobody can
+# sign in through them.
+management_watch_regions:
+  - ap-northeast-1
+  - ap-northeast-2
+  - ap-northeast-3
+  - ap-south-1
+  - ap-southeast-1
+  - ap-southeast-2
+  - ca-central-1
+  - eu-central-1
+  - eu-north-1
+  - eu-west-1
+  - eu-west-2
+  - eu-west-3
+  - sa-east-1
+  - us-east-1
+  - us-east-2
+  - us-west-1
+  - us-west-2
 
 alerts:
   root-activity:
@@ -24,6 +54,7 @@ alerts:
     forward:
       accounts: [all]
       global: true
+      every_region: true
     event_pattern:
       detail-type: ["AWS API Call via CloudTrail", "AWS Console Sign In via CloudTrail"]
       detail:
@@ -37,6 +68,7 @@ alerts:
     forward:
       accounts: [management]
       global: true
+      every_region: true
     event_pattern:
       detail-type: ["AWS Console Sign In via CloudTrail"]
       detail:
@@ -46,52 +78,105 @@ alerts:
 
   guardrail-tampering:
     severity: SEV1
-    summary: Someone other than the platform pipeline tried to disable logging, detection, encryption or key protection
+    summary: Someone other than the platform pipeline tried to disable or blind logging and detection, retarget a platform key, or write Terraform state
     runbook: guardrail-tampering.md
     forward:
       accounts: [all]
       global: false
     event_pattern:
       detail-type: ["AWS API Call via CloudTrail"]
-      detail:
-        eventName:
-          - StopLogging
-          - DeleteTrail
-          - UpdateTrail
-          - PutEventSelectors
-          - DeleteDetector
-          - UpdateDetector
-          - DisassociateFromAdministratorAccount
-          - DisableSecurityHub
-          - BatchDisableStandards
-          - DeleteConfigurationRecorder
-          - StopConfigurationRecorder
-          - DeleteDeliveryChannel
-          - DeleteAnalyzer
-          - DisableEbsEncryptionByDefault
-          - DeletePublicAccessBlock
-          - DeleteAccountPublicAccessBlock
-          - ScheduleKeyDeletion
-          - DisableKey
-          - LeaveOrganization
-        $or:
-          - userIdentity:
-              type: ["Root", "IAMUser"]
-          - userIdentity:
-              sessionContext:
-                sessionIssuer:
-                  userName: [{ anything-but: ["platform-org-admin", "platform-apply"] }]
+      $or:
+        - detail:
+            eventName:
+              - StopLogging
+              - DeleteTrail
+              - UpdateTrail
+              - PutEventSelectors
+              - DeleteDetector
+              - UpdateDetector
+              - DeleteMembers
+              - DisassociateMembers
+              - StopMonitoringMembers
+              - UpdateMemberDetectors
+              - UpdateOrganizationConfiguration
+              - CreateFilter
+              - UpdateFilter
+              - CreateIPSet
+              - UpdateIPSet
+              - DeletePublishingDestination
+              - UpdatePublishingDestination
+              - DisassociateFromAdministratorAccount
+              - DisableSecurityHub
+              - BatchDisableStandards
+              - CreateAutomationRule
+              - BatchUpdateAutomationRules
+              - UpdateConfigurationPolicy
+              - DeleteConfigurationPolicy
+              - StartConfigurationPolicyDisassociation
+              - DisableImportFindingsForProduct
+              - DeleteConfigurationRecorder
+              - StopConfigurationRecorder
+              - PutConfigurationRecorder
+              - DeleteDeliveryChannel
+              - PutDeliveryChannel
+              - DeleteConfigRule
+              - DeleteOrganizationConfigRule
+              - DeleteAnalyzer
+              - CreateArchiveRule
+              - UpdateArchiveRule
+              - ApplyArchiveRule
+              - DisableEbsEncryptionByDefault
+              - DeletePublicAccessBlock
+              - DeleteAccountPublicAccessBlock
+              - ScheduleKeyDeletion
+              - DisableKey
+              - LeaveOrganization
+            $or:
+              - userIdentity:
+                  type: ["Root", "IAMUser"]
+              - userIdentity:
+                  sessionContext:
+                    sessionIssuer:
+                      userName: [{ anything-but: ["platform-org-admin", "platform-apply"] }]
+        # Platform keys are protected by alias, so the aliases are part of the guardrail.
+        - source: ["aws.kms"]
+          detail:
+            eventName: ["CreateAlias", "DeleteAlias", "UpdateAlias"]
+            requestParameters:
+              aliasName: [{ prefix: "alias/platform-" }]
+            $or:
+              - userIdentity:
+                  type: ["Root", "IAMUser"]
+              - userIdentity:
+                  sessionContext:
+                    sessionIssuer:
+                      userName: [{ anything-but: ["platform-org-admin", "platform-apply"] }]
+        # Terraform state: a planted resource would be destroyed by the next apply. Object writes are
+        # CloudTrail data events of the org trail (modules/audit-trail). platform-plan can only write
+        # lock files (bootstrap), so it is excluded.
+        - source: ["aws.s3"]
+          detail:
+            eventName: ["PutObject", "DeleteObject", "DeleteObjects", "PutBucketPolicy", "DeleteBucketPolicy", "PutBucketVersioning", "PutBucketLifecycle"]
+            requestParameters:
+              bucketName: [{ wildcard: "*-tfstate-*" }]
+            $or:
+              - userIdentity:
+                  type: ["Root", "IAMUser"]
+              - userIdentity:
+                  sessionContext:
+                    sessionIssuer:
+                      userName: [{ anything-but: ["platform-org-admin", "platform-apply", "platform-plan"] }]
 
   access-model-change-outside-pipeline:
     severity: SEV1
-    summary: Guardrails, accounts or Identity Center access were changed outside the platform pipeline
+    summary: Guardrails, accounts, Identity Center access or management-account IAM were changed outside the platform pipeline
     runbook: access-model-change-outside-pipeline.md
     forward:
       accounts: [management]
       global: true
     event_pattern:
       detail-type: ["AWS API Call via CloudTrail"]
-      source: ["aws.organizations", "aws.sso"]
+      source: ["aws.organizations", "aws.sso", "aws.iam"]
       detail:
         eventName:
           - AttachPolicy
@@ -108,6 +193,27 @@ alerts:
           - UpdatePermissionSet
           - PutInlinePolicyToPermissionSet
           - AttachManagedPolicyToPermissionSet
+          # Management-account IAM: SCPs don't apply there, so persistence would otherwise be silent.
+          - CreateUser
+          - CreateAccessKey
+          - CreateLoginProfile
+          - UpdateLoginProfile
+          - AddUserToGroup
+          - AttachUserPolicy
+          - PutUserPolicy
+          - CreateRole
+          - UpdateAssumeRolePolicy
+          - AttachRolePolicy
+          - PutRolePolicy
+          - CreatePolicyVersion
+          - SetDefaultPolicyVersion
+          - DeactivateMFADevice
+          - DeleteVirtualMFADevice
+          - CreateOpenIDConnectProvider
+          - UpdateOpenIDConnectProviderThumbprint
+          - AddClientIDToOpenIDConnectProvider
+          - CreateSAMLProvider
+          - UpdateSAMLProvider
         $or:
           - userIdentity:
               type: ["Root", "IAMUser"]
@@ -151,6 +257,7 @@ alerts:
     forward:
       accounts: [security]
       global: false
+      home_region_only: true
     event_pattern:
       source: ["aws.securityhub"]
       detail-type: ["Security Hub Findings - Imported"]
@@ -195,11 +302,14 @@ alerts:
     forward:
       accounts: [management]
       global: false
+    # The IdP changes memberships through SCIM, which CloudTrail logs as PatchGroup from
+    # identitystore-scim.amazonaws.com; direct Identity Store API calls appear as *GroupMembership.
+    # Matching on eventSource avoids depending on the EventBridge source name of the SCIM endpoint.
     event_pattern:
       detail-type: ["AWS API Call via CloudTrail"]
-      source: ["aws.identitystore"]
       detail:
-        eventName: ["CreateGroupMembership", "DeleteGroupMembership"]
+        eventSource: ["identitystore-scim.amazonaws.com", "identitystore.amazonaws.com"]
+        eventName: ["PatchGroup", "CreateGroupMembership", "DeleteGroupMembership"]
 
   guardduty-medium:
     severity: SEV3
