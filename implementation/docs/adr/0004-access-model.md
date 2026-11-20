@@ -24,24 +24,33 @@ approved, and to see the reviews.
 
 | Permission set | Where | Session | Notes |
 |---|---|---|---|
-| `ReadOnly` | all accounts | 8h | `ReadOnlyAccess` **plus an explicit deny on data-plane reads** (S3 objects, secrets, KMS decrypt, DynamoDB items, SQS messages…). Read-only must never mean "can read customer data". |
+| `ReadOnly` | all accounts | 8h | `ReadOnlyAccess` **plus an explicit deny on data-plane reads** (S3 objects, DynamoDB items including PartiQL and streams, Kinesis, CloudWatch Logs events, secrets, KMS decrypt, SQS messages…). Read-only must never mean "can read customer data". `ReadOnlyAccess` grants many of these reads, so the `readers-no-data` SCP repeats the deny in every member account. |
 | `Developer` | **non-prod only** | 8h | `PowerUserAccess` within the SCPs. An SCP on the Prod OU denies the Developer role even if someone assigns it there by mistake. |
-| `PlatformAdmin` | all accounts | **1h** | `AdministratorAccess`, **just-in-time only**. The IdP group is empty by default; membership is granted per request for ≤ 4h, after a second engineer approves. |
-| `SecurityAudit` | all accounts | 8h | `SecurityAudit` + `ViewOnlyAccess`, for Security and the SOC |
-| `Auditor` | security and log-archive accounts | 4h | Runs the saved Athena queries over the audit trail. No write, no data-plane access to workloads. |
+| `PlatformAdmin` | all accounts | **1h** | `AdministratorAccess`, **just-in-time only**. The IdP group is empty by default; membership is granted per request for ≤ 4h, after a second engineer approves. **It can't change what watches it**: it can't assume, pass or change pipeline roles or break-glass users, create users or keys, change Organizations, Identity Center or StackSets, stop or blind logging and detection, touch platform keys or their aliases, write Terraform state, or change the alert path. These are explicit denies in the permission set, so they also hold in the management account. |
+| `SecurityAudit` | all accounts | 8h | `SecurityAudit` + `ViewOnlyAccess`, for Security and the SOC, with the same data-plane deny |
+| `Auditor` | log-archive account | 4h | Runs the saved Athena queries over the audit trail. No write, no data-plane access to workloads. |
 
 ### Machines: OIDC, no long-lived keys
 
 - **Platform pipeline** (GitHub Actions → management account):
-  - `platform-plan`: read-only, for pull requests and drift checks.
+  - `platform-plan`: read-only, for pull requests and drift checks. PR plans run code nobody has
+    reviewed yet, so this role may write **only lock files**, never state.
   - `platform-apply`: only `main`, only through the GitHub Environment `<entity>-apply`, which has
-    required reviewers. The approval record is the change-management evidence.
-  - In member accounts the pipeline assumes `platform-readonly` or `platform-org-admin`. The SCPs
-    protect all `platform-*` roles.
+    required reviewers. The approval record is the change-management evidence. Before applying, the
+    job re-plans and refuses any destroy that no `Allow-Destroy` trailer approved.
+  - In member accounts the pipeline assumes `platform-readonly` (created by a StackSet in every
+    account) or `platform-org-admin`.
+  - **Role names are not the control; the role-trust RCP is.** Organizations creates
+    `platform-org-admin` trusting the whole management account. The RCP lets only `platform-apply`
+    and break-glass assume it, and only `platform-plan` assume `platform-readonly`. The SCPs then
+    protect all `platform-*` roles from changes.
 - **Product teams:** each workload account has one deploy role per product repository, trusted only
   for `repo:<org>/<repo>:environment:<entity>-<account>`.
-  - The role has `PowerUserAccess` and a permissions boundary. It may only create IAM roles that
-    carry the same boundary.
+  - The role has `PowerUserAccess` and a permissions boundary. It may only create `app-*` IAM roles
+    that carry the same boundary, and it can't create identity providers, users or keys.
+  - Whatever trust policy an `app-*` role gets, the role-trust RCP allows only callers from the same
+    account or AWS services (Lambda, ECS, EKS Pod Identity), and no OIDC or SAML federation. Humans in
+    Prod can't chain into roles (SCP).
   - The prod GitHub environments have required reviewers.
 
 ### Break-glass
@@ -62,8 +71,16 @@ and record a decision per access. Manual in v1, automated by initiative C.
   SEV3 to `#platform-audit`), or break-glass (paged).
 - Platform engineers in the parent company operate entity infrastructure. That's an intra-group ICT
   service and must be in each entity's register of information (Assumption #4 in INITIATIVES.md).
-- GitHub is shared across entities, because the product code is the same everywhere. Credentials
-  aren't shared: they are per entity and per environment, and customer data never passes through CI.
-- `PowerUserAccess` on deploy roles is broad, bounded by the SCPs, the permissions boundary and
-  environment reviews. As usage stabilises, narrow it with policies generated from CloudTrail
-  activity (IAM Access Analyzer).
+- **The IdP and GitHub are the one administrative failure domain shared by all entities.** Credentials
+  aren't shared: AWS roles, GitHub Environments and IdP groups are per entity, and customer data
+  never passes through CI. Still, an IdP or GitHub org admin could reach every entity. Mitigations:
+  - phishing-resistant MFA for those admins;
+  - break-glass that depends on neither;
+  - required reviewers that no single person can satisfy alone;
+  - per-entity IdP groups and Environments.
+
+  If a regulator asks for full separation, a GitHub org and IdP tenant per entity is a contained
+  change.
+- `PowerUserAccess` on deploy roles is broad, bounded by the SCPs, the permissions boundary, the
+  role-trust RCP and environment reviews. As usage stabilises, narrow it with policies generated
+  from CloudTrail activity (IAM Access Analyzer).

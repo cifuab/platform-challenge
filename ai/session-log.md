@@ -177,3 +177,81 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
   and picked up the module copies that `hcl validate --inputs` downloads into `.terragrunt-cache`
   (about 600 extra tests, 3 false failures). *Fix:* skip every hidden directory. The full
   validation run caught it on its first run.
+
+## Phase 5: independent review, and the fixes
+
+- **[review] Three reviewers with fresh context**, each with a persona that had something at stake and
+  a bounded output (prompts in [prompts/](prompts/)):
+  - security, as an attacker: 9 findings, 4 high;
+  - wiring, on first-apply order, CI and AWS runtime behaviour: 11 findings, 1 critical;
+  - critique, as a supervisor, a product lead and the platform lead: 15 findings.
+
+  The security and wiring reviews overlapped on 2 findings, leaving 18 unique code findings. Every
+  finding the code depends on was checked against AWS or GitHub docs before it was fixed. The
+  critique's points went into the documents and the production-readiness gates.
+- **[wrong] What the earlier work got wrong, found only by the reviews.** All offline checks were
+  green, so none of these showed up:
+  - **The deploy pipeline could never have run.** `bootstrap-tools.sh` always ran `tflint --init`,
+    but only the validate workflow installs tflint, so plan, apply and drift all failed at "Install
+    tools".
+  - **PRs could poison state.** `platform-plan` runs unreviewed PR code and could write every
+    `.tfstate`. A planted resource would have been destroyed by the next auto-approved apply.
+  - **"Read-only" read data.** `ReadOnlyAccess` (v192) grants `dynamodb:PartiQLSelect`, stream,
+    Kinesis, CloudWatch Logs and Cognito reads that the deny lists didn't cover.
+  - **The role name was treated as the control.** `platform-org-admin` trusts the whole management
+    account, so a JIT session could become "the pipeline". The key protection was keyed on an alias
+    that nobody protected.
+  - **Four first-apply blockers:**
+    - the organization already exists (Identity Center creates it);
+    - GuardDuty detectors already exist (the delegated admin creates them);
+    - the CloudTrail key policy lacked a context-free DescribeKey and Decrypt for the Bucket Key;
+    - the Backup reports bucket policy named a service-linked role that didn't exist yet.
+  - **Silent operations:**
+    - SEV2/SEV3 topics had no subscribers;
+    - drift planned to destroy PagerDuty paging every night, because only the apply job knew the flag;
+    - a pending apply was cancelled by the next push and never retried;
+    - the JIT alert matched API names that SCIM doesn't use.
+- **[verify] Checked before fixing, because a reviewer can be wrong too:**
+  - GitHub's concurrency docs: `queue: max` is real (single is the default and cancels pending
+    runs). actionlint 1.7.12, the newest on PyPI, rejects the key, so it gets one scoped ignore,
+    documented.
+  - CloudTrail user guide: DescribeKey only with `aws:SourceArn`; `kms:Decrypt` needed with an S3
+    Bucket Key.
+  - AWS provider v6 guide: imports in another region use `<id>@<region>`.
+  - CloudTrail API: trails accept `userIdentity.arn` on data-event selectors. That enabled logging
+    human access to S3 objects and DynamoDB items cheaply.
+  - The provider schema: there is no resource for StackSets trusted access, so it is a ceremony
+    step.
+- **[wrong] My own wording, caught while fixing the docs.** I had written that "CODEOWNERS requires
+  approval from Platform and Compliance". GitHub accepts an approval from *any one* owner on a line.
+  *Fix:* Compliance is now the only owner of the material settings files, and INITIATIVES.md says
+  exactly what the tooling enforces and what is process.
+- **[wrong] Bugs the AI introduced during the fixes, caught by tests or by re-reading:**
+  - `needs_apply("nl", [shared change])` returned True, because the helper adds the canary to any
+    shared change. A new test caught it before commit.
+  - The first JIT deny statement had `NotResource = ["*"]`, which matches nothing. Caught on
+    re-reading.
+  - The new `stacksets-exec-*` exception would have let a JIT admin create a role with that name and
+    inherit it. *Fix:* the namespace is protected too; AWS creates it through a service-linked role,
+    which SCPs don't affect.
+  - The mutation harness reported "not caught" for a mutation that Terraform rejected as invalid
+    configuration (`condition = true`). *Lesson:* a mutation run with no test results is an error,
+    not a pass. The realistic mutation (deleting the precondition) was caught.
+  - A runbook said "rotate with a local Terragrunt run using the apply role", which that role's
+    trust makes impossible. *Fix:* rotation is a reviewed PR (`alerting.pagerduty_rotation`, through
+    `replace_triggered_by`) with an `Allow-Destroy` trailer.
+- **[verify] Not verifiable, so marked "to confirm".** The DORA major-incident reporting timetable
+  (Delegated Regulation (EU) 2025/301). EUR-Lex returned empty pages to every tool, and the ESA page
+  returned 429. It is written down as "my understanding, to be confirmed with Compliance", not as a
+  fact.
+- **[decision] Code where offline tests can prove intent; gates where only a live account or another
+  team can.**
+  - Fixed in code: all 18 unique findings, in six commits, each new assertion mutation-checked.
+  - Turned into production-readiness gates:
+    - the outbound resource perimeter (needs exceptions for AWS-owned resources, provable only
+      live);
+    - application access logs;
+    - immutable findings, approvals and incident records;
+    - the alert heartbeat;
+    - restoring RDS and a business workflow;
+    - backup coverage.

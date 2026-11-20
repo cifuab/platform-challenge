@@ -1,17 +1,26 @@
-# Platform owns the blueprint. Security co-owns guardrails, identity, the audit trail and alerting.
-# Compliance co-owns what changes evidence or residency: approved regions, retention, the controls matrix.
+# Branch protection on main: 2 approvals, review from code owners required, required status checks.
+#
+# GitHub accepts an approval from ANY ONE owner listed on a line. So where an approval from a
+# specific team is mandatory, that team is the only owner of the path:
+#   - Compliance alone owns what decides evidence and residency: approved regions, entity settings
+#     (regions, retention, lock mode, backup retention, paging) and the controls matrix. Silence is not
+#     acceptance: these files can't merge without Compliance.
+#   - Platform and Security co-own the guardrail code; either may approve, and the second approval
+#     required by branch protection comes from the other in practice.
 *                                               @example-org/platform
 
 /implementation/modules/guardrails/             @example-org/platform @example-org/security
 /implementation/modules/identity/               @example-org/platform @example-org/security
-/implementation/modules/audit-trail/            @example-org/platform @example-org/security @example-org/compliance
-/implementation/modules/backup/                 @example-org/platform @example-org/compliance
+/implementation/modules/audit-trail/            @example-org/platform @example-org/security
+/implementation/modules/backup/                 @example-org/platform @example-org/security
 /implementation/alerts/                         @example-org/platform @example-org/security
 /implementation/bootstrap/                      @example-org/platform @example-org/security
+/implementation/scripts/plan_guard.py           @example-org/platform @example-org/security
+/.github/workflows/                             @example-org/platform @example-org/security
 
-/implementation/entities/approved-regions.yaml  @example-org/compliance @example-org/platform
-/implementation/entities/*/entity.yaml          @example-org/platform @example-org/compliance
-/implementation/docs/controls-matrix.md         @example-org/compliance @example-org/platform
+/implementation/entities/approved-regions.yaml  @example-org/compliance
+/implementation/entities/*/entity.yaml          @example-org/compliance
+/implementation/docs/controls-matrix.md         @example-org/compliance
 
 /AGENTS.md                                      @example-org/platform
 /ai/                                            @example-org/platform

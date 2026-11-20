@@ -319,7 +319,7 @@ most of its on-call.
 | 6 | What are the RTO and RPO per critical function, and per scenario? (Business, Compliance) | RPO ≤ 15 min and RTO ≤ 4 h for an AZ or data failure, met by point-in-time restore from the local vault. If a whole workload account is lost, the RPO is up to 24 h, because the isolated copy in the backup account is a daily snapshot. At launch: one approved region across several AZs. | Copy more often (hourly rules) or set `regions.dr` in `entity.yaml` for cross-region copies (the next increment). Both are restore-tested before they count. |
 | 7 | Are there cross-entity data flows (group reporting, risk models)? (Data, DPO) | Only aggregated or anonymised exports, designed separately | A new ADR for an export pattern, with explicit perimeter exceptions. |
 | 8 | Which paging tool? (Platform) | PagerDuty, in its EU service region, as in the existing business | Replace one SNS subscription. |
-| 9 | Who approves changes to controls? (Security, Compliance) | Platform and Security approve every control change. **Material** changes also need an explicit Compliance approval, enforced by CODEOWNERS paths: regions, retention, the audit trail, backups, the controls matrix. Silence is not acceptance. Everything else is announced in the changelog. | CODEOWNERS changes. |
+| 9 | Who approves changes to controls? (Security, Compliance) | Platform and Security approve every control change. **Material settings need an explicit Compliance approval**, enforced by making Compliance the only code owner of those files (GitHub accepts any one owner of a line): approved regions, entity settings (regions, retention, lock mode, backup retention, paging) and the controls matrix. Silence is not acceptance. Changes to evidence-producing code (audit trail, backup) also need an ADR that Compliance signs; that part is process, not enforced by the tooling. Everything else is announced in the changelog. | CODEOWNERS changes, or a required check that demands approvals from two teams on the same path. |
 | 10 | Can the bank partner exchange files over SFTP with an endpoint per entity? (Business, bank) | Yes, and the data stays in the entity's region | A bank-specific integration module. |
 
 ### Who I'd talk to, before and during the build
@@ -337,15 +337,36 @@ most of its on-call.
 
 ### Rollout
 
-1. **Canary entity.** It's synthetic: no customer data, and locks in GOVERNANCE mode. It proves the
+1. **Canary entity.** It's synthetic: no customer data, and locks in GOVERNANCE mode, plus one small
+   COMPLIANCE-mode bucket and vault so that COMPLIANCE behaviour is exercised too. It proves the
    blueprint end to end and stays as ring 0 for every blueprint release.
 2. **Entity #1 non-prod.** The pilot team deploys a hello-world API through its deploy role. Then a
    30-minute feedback session, with every friction point logged as an issue.
 3. **Compliance walkthrough.** The officer runs a mock audit on the canary and on entity #1, using
    only the controls matrix, the saved queries and the runbooks. Gaps go to the backlog.
-4. **Entity #1 prod.** Only after steps 2 and 3.
+4. **Entity #1 prod.** Only after steps 2 and 3 **and the production-readiness gates below**.
 5. **Entity #2: the real test of the opportunity.** Measure lead time, engineer-days and manual
    steps, then hold a retro. Blueprint fixes go out through the canary.
+
+### Production-readiness gates (before customer data)
+
+The repository implements the regulatory baseline. These items are known, owned and scheduled, and
+they block customer data in entity #1. Each comes from an independent review of this work
+([session log](ai/session-log.md)).
+
+| # | Gate | Why | Owner | Evidence |
+|---|---|---|---|---|
+| 1 | Networking baseline built, with the **outbound resource perimeter** (`aws:ResourceOrgID` SCP + VPC endpoint policies) | Residency and isolation are enforced at the API endpoint and inbound today; nothing yet stops writes to buckets outside the org (ADR-0005, ADR-0009) | Platform + Security | Canary probes: expected denies, plus AWS-owned resources still reachable |
+| 2 | **Application access logs** for customer records, to immutable storage in the entity | "Who viewed this customer" is answered at the AWS level (query 90), not yet inside the product | Pilot product team + Platform | A saved query answering it for a test customer |
+| 3 | **Restore of RDS and of one business workflow** from the central vault, with measured RTO and RPO | Restoring a bucket doesn't prove the business recovers; the isolated RPO is up to 24 h (ADR-0006) | Platform + pilot team | Restore report, and the business sign-off on RTO/RPO per scenario |
+| 4 | **Backup coverage check**: every prod data store has a `backup-tier`, and `none` has a recorded exception (SEV2 on a gap) | Backups are opt-in by tag; an untagged store is silently unprotected | Platform | Coverage report at 100% |
+| 5 | **Immutable store for findings, approvals and incidents** (exports into the archive) | Today they live in GuardDuty, Security Hub, GitHub and the ticketing tool (ADR-0003) | Platform + Compliance | Archive prefixes with Object Lock |
+| 6 | **End-to-end alert heartbeat** to the paging tool | The dead-letter alarm can't see a pipeline that goes quiet (ADR-0007) | Platform | A heartbeat outage drill that pages |
+| 7 | **Incident reporting ready**: Compliance deputy, out-of-hours path, timetable confirmed, tabletop done | Reporting clocks run from awareness, including nights and weekends | Compliance | Tabletop record |
+| 8 | **Retention confirmed** before COMPLIANCE-mode locks (Assumption #2) | COMPLIANCE retention can't be shortened | Compliance | Signed decision in the ADR |
+| 9 | **Canary exercised**: paging drill, break-glass test, guardrail probes, COMPLIANCE-mode test resources | Offline tests prove intent, not AWS behaviour | Platform | Drill and probe records |
+| 10 | **Mock audit passed** (10 auditor questions, links only) | The evidence must convince someone other than us | Compliance | Mock audit notes |
+| 11 | **Register of information** updated (AWS, GitHub, IdP, PagerDuty, intra-group Platform services) | DORA Art. 28 | Compliance | Register entry |
 
 Feedback reaches the team through:
 
