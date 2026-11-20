@@ -47,8 +47,10 @@ variable "alert_catalog" {
     runbook       = string
     event_pattern = string
     forward = object({
-      accounts = list(string)
-      global   = bool
+      accounts         = list(string)
+      global           = bool
+      every_region     = optional(bool, false)
+      home_region_only = optional(bool, false)
     })
   }))
 
@@ -75,28 +77,30 @@ variable "runbook_base_url" {
 }
 
 variable "pagerduty_enabled" {
-  description = "Subscribe the SEV1 topic to PagerDuty. Kept separate from the (sensitive) endpoint so for_each never depends on a secret."
+  description = "Subscribe the SEV1 topic to PagerDuty (entity.yaml alerting.pagerduty, identical in plan, drift and apply). Kept separate from the sensitive endpoint so for_each never depends on a secret."
   type        = bool
   default     = false
 }
 
 variable "pagerduty_endpoint" {
-  description = "PagerDuty integration URL (EU service region) for the shared Platform on-call. Injected from a CI secret; never committed."
+  description = "PagerDuty integration URL (EU service region) for the shared Platform on-call. Injected from a CI secret at apply time only; never committed."
   type        = string
   default     = null
   sensitive   = true
 }
 
-variable "email_subscriptions" {
-  description = "Team mailboxes per severity, e.g. { platform-sev2 = { severity = \"SEV2\", address = \"platform-alerts@example.com\" } }."
-  type = map(object({
-    severity = string
-    address  = string
-  }))
-  default = {}
+variable "require_pagerduty_endpoint" {
+  description = "True in apply mode: creating SEV1 paging without the real endpoint fails instead of using the plan-time placeholder."
+  type        = bool
+  default     = false
+}
+
+variable "alert_email" {
+  description = "Team mailbox (entity.yaml alerting.email) subscribed to every severity: SEV2/SEV3 route and SEV1 second path."
+  type        = string
 
   validation {
-    condition     = alltrue([for sub in values(var.email_subscriptions) : contains(["SEV1", "SEV2", "SEV3"], sub.severity)])
-    error_message = "Every email subscription needs a severity of SEV1, SEV2 or SEV3."
+    condition     = can(regex("^[^@\\s]+@([a-z0-9-]+\\.)+[a-z]{2,}$", var.alert_email))
+    error_message = "alert_email must be an email address."
   }
 }

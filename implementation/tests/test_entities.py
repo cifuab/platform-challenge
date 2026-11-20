@@ -83,6 +83,11 @@ def test_fleet_has_the_expected_entities(entities):
             "Additional properties are not allowed",
             id="no-unknown-settings",
         ),
+        pytest.param(
+            lambda e: e["alerting"].update(pagerduty=False),
+            "True was expected",
+            id="production-always-pages-sev1",
+        ),
     ],
 )
 def test_guards_reject_bad_entities(production_entity, schema, approved_regions, blueprint, change, expected):

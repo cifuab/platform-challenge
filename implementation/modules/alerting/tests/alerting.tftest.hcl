@@ -40,6 +40,7 @@ variables {
   organization_id     = "o-exampleorg1"
   home_region         = "eu-central-1"
   security_account_id = "222222222222"
+  alert_email         = "platform-alerts@de.example.com"
   # The real catalog, encoded exactly as root.hcl does it.
   alert_catalog = {
     for id, alert in yamldecode(file("../../alerts/alert-catalog.yaml")).alerts :
@@ -110,7 +111,12 @@ run "bus_and_topics_only_trust_this_entity" {
 
   assert {
     condition     = length(aws_sns_topic_subscription.pagerduty) == 0
-    error_message = "PagerDuty is only subscribed when enabled (endpoint comes from a CI secret)."
+    error_message = "PagerDuty is only subscribed when enabled in entity.yaml."
+  }
+
+  assert {
+    condition     = toset([for sub in aws_sns_topic_subscription.email : sub.topic_arn]) == toset(["arn:aws:sns:eu-central-1:222222222222:de-sev"]) && length(aws_sns_topic_subscription.email) == 3
+    error_message = "Every severity topic has a subscriber: SEV2 and SEV3 must reach a human, and SEV1 gets a second path."
   }
 
   assert {
@@ -123,14 +129,40 @@ run "pagerduty_pages_sev1_only" {
   command = plan
 
   variables {
-    pagerduty_enabled  = true
-    pagerduty_endpoint = "https://events.eu.pagerduty.com/integration/0000000000000000/enqueue"
+    pagerduty_enabled          = true
+    pagerduty_endpoint         = "https://events.eu.pagerduty.com/integration/0000000000000000/enqueue"
+    require_pagerduty_endpoint = true
   }
 
   assert {
     condition     = toset(keys(aws_sns_topic_subscription.pagerduty)) == toset(["SEV1"])
     error_message = "Only SEV1 pages."
   }
+}
+
+run "plans_without_the_secret_keep_paging" {
+  command = plan
+
+  # PR plans and the nightly drift check have no access to the secret.
+  variables {
+    pagerduty_enabled = true
+  }
+
+  assert {
+    condition     = toset(keys(aws_sns_topic_subscription.pagerduty)) == toset(["SEV1"])
+    error_message = "Without the secret, plans must still keep the SEV1 subscription (the flag comes from entity.yaml, not from the secret)."
+  }
+}
+
+run "applies_refuse_to_page_into_a_placeholder" {
+  command = plan
+
+  variables {
+    pagerduty_enabled          = true
+    require_pagerduty_endpoint = true
+  }
+
+  expect_failures = [aws_sns_topic_subscription.pagerduty]
 }
 
 run "rejects_unknown_severity" {

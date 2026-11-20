@@ -220,6 +220,7 @@ def build_entity(args: argparse.Namespace) -> dict:
             "product_repos": [r.strip() for r in args.product_repos.split(",") if r.strip()],
         },
         "network": {"supernet": args.supernet},
+        "alerting": {"pagerduty": True, "email": f"platform-alerts@{args.email_domain}"},
     }
 
 

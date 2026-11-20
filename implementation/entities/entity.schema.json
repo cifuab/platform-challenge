@@ -18,7 +18,8 @@
     "compliance",
     "contacts",
     "github",
-    "network"
+    "network",
+    "alerting"
   ],
   "properties": {
     "schema_version": { "const": 1 },
@@ -143,6 +144,23 @@
           "pattern": "^10\\.([0-9]{1,3})\\.0\\.0/(1[2-6])$"
         }
       }
+    },
+    "alerting": {
+      "description": "How the shared Platform on-call is reached for this entity (ADR-0007). Not secret, so plan, drift and apply all read it from here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pagerduty", "email"],
+      "properties": {
+        "pagerduty": {
+          "description": "SEV1 pages through PagerDuty. The integration URL is a GitHub Environment secret of <id>-apply, never in this file.",
+          "type": "boolean"
+        },
+        "email": {
+          "description": "Team mailbox subscribed to every severity: the SEV2/SEV3 route and a second path for SEV1.",
+          "type": "string",
+          "pattern": "^[^@\\s]+@([a-z0-9-]+\\.)+[a-z]{2,}$"
+        }
+      }
     }
   },
   "allOf": [
@@ -157,6 +175,15 @@
               "log_retention_years": { "minimum": 5 }
             }
           }
+        }
+      }
+    },
+    {
+      "description": "Production entities always page SEV1 through PagerDuty.",
+      "if": { "properties": { "stage": { "const": "production" } } },
+      "then": {
+        "properties": {
+          "alerting": { "properties": { "pagerduty": { "const": true } } }
         }
       }
     }

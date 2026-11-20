@@ -34,3 +34,8 @@ github:
 
 network:
   supernet: 10.0.0.0/16
+
+# The canary exercises the full paging path (ADR-0008), through a low-urgency PagerDuty service.
+alerting:
+  pagerduty: true
+  email: platform-alerts@canary.example.com

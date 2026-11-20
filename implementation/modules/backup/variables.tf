@@ -55,12 +55,22 @@ variable "central_vault_name" {
 }
 
 variable "lock_mode" {
-  description = "COMPLIANCE for every real entity (Vault Lock can't be removed after the grace period); GOVERNANCE for the canary."
+  description = "COMPLIANCE for every real entity (Vault Lock can't be removed after the grace period); GOVERNANCE for the canary. Also the Object Lock mode of the evidence reports."
   type        = string
 
   validation {
     condition     = contains(["COMPLIANCE", "GOVERNANCE"], var.lock_mode)
     error_message = "lock_mode must be COMPLIANCE or GOVERNANCE."
+  }
+}
+
+variable "evidence_retention_years" {
+  description = "Object Lock retention of the restore and backup reports: the same as the audit trail (entity.yaml log_retention_years)."
+  type        = number
+
+  validation {
+    condition     = var.evidence_retention_years >= 1 && var.evidence_retention_years <= 10 && floor(var.evidence_retention_years) == var.evidence_retention_years
+    error_message = "evidence_retention_years must be a whole number between 1 and 10."
   }
 }
 

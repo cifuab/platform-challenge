@@ -1,7 +1,13 @@
 mock_provider "aws" {
   override_during = plan
+
+  mock_data "aws_guardduty_detector" {
+    defaults = { id = "12abc34d567e8fa901bc2d34e56789f0" }
+  }
 }
 
+# The detectors are imported (AWS creates them when the delegated admin is designated); terraform test
+# requires an override for imported resources.
 override_resource {
   target          = aws_guardduty_detector.this
   override_during = plan

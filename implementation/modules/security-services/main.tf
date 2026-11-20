@@ -27,6 +27,22 @@ locals {
 # ---------------------------------------------------------------------------------------------------
 # GuardDuty: threat detection in every approved region, auto-enabled for every account
 # ---------------------------------------------------------------------------------------------------
+# Designating the delegated administrator (modules/organization) turns GuardDuty on in the security
+# account in that region, so a detector already exists here. The blueprint adopts it instead of
+# calling CreateDetector, which would fail ("a detector already exists").
+data "aws_guardduty_detector" "auto_enabled" {
+  for_each = local.regions
+
+  region = each.key
+}
+
+import {
+  for_each = local.regions
+
+  to = aws_guardduty_detector.this[each.key]
+  id = "${data.aws_guardduty_detector.auto_enabled[each.key].id}@${each.key}"
+}
+
 resource "aws_guardduty_detector" "this" {
   for_each = local.regions
 

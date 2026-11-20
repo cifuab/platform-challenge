@@ -3,6 +3,9 @@ locals {
   bus_name   = "${var.entity_id}-platform-alerts"
   severities = toset(["SEV1", "SEV2", "SEV3"])
 
+  # Stands in for the secret when plans run without it; ignore_changes keeps it out of real topics.
+  pagerduty_placeholder = "https://events.pagerduty.com/integration/plan-without-secret/enqueue"
+
   rule_arn_pattern = "arn:${local.p}:events:${var.home_region}:${var.security_account_id}:rule/${local.bus_name}/platform-*"
 
   # The message is built from event metadata only. No detail payload, so no customer data leaves the
@@ -113,16 +116,31 @@ resource "aws_sns_topic_subscription" "pagerduty" {
 
   topic_arn              = aws_sns_topic.severity[each.key].arn
   protocol               = "https"
-  endpoint               = var.pagerduty_endpoint
+  endpoint               = coalesce(var.pagerduty_endpoint, local.pagerduty_placeholder)
   endpoint_auto_confirms = true
+
+  lifecycle {
+    # Plans and drift checks run without the secret. The real endpoint is set once, by an apply, and
+    # rotated on purpose (runbooks/alert-delivery-failures.md), never replaced by a plan-time value.
+    ignore_changes = [endpoint]
+    # Turning SEV1 paging off must be a deliberate change to this module, not a flag flip.
+    prevent_destroy = true
+
+    precondition {
+      condition     = !var.require_pagerduty_endpoint || try(length(var.pagerduty_endpoint) > 0, false)
+      error_message = "Applies need the PagerDuty endpoint (GitHub Environment secret PAGERDUTY_ENDPOINT): refusing to create SEV1 paging with a placeholder."
+    }
+  }
 }
 
+# A team mailbox on every severity: the only route for SEV2/SEV3, and a second path for SEV1 if the
+# paging integration fails.
 resource "aws_sns_topic_subscription" "email" {
-  for_each = var.email_subscriptions
+  for_each = local.severities
 
-  topic_arn = aws_sns_topic.severity[each.value.severity].arn
+  topic_arn = aws_sns_topic.severity[each.key].arn
   protocol  = "email"
-  endpoint  = each.value.address
+  endpoint  = var.alert_email
 }
 
 # ---------------------------------------------------------------------------------------------------

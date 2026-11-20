@@ -34,3 +34,7 @@ github:
 
 network:
   supernet: 10.20.0.0/14
+
+alerting:
+  pagerduty: true
+  email: platform-alerts@nl.example.com
