@@ -24,7 +24,6 @@ override_resource {
 }
 
 variables {
-  entity_id = "de"
   accounts = {
     management    = { id = "111111111111", ou = "Management" }
     security      = { id = "222222222222", ou = "Security" }

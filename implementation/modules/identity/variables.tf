@@ -1,13 +1,3 @@
-variable "entity_id" {
-  description = "Short, stable entity id from entity.yaml."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9]{1,7}$", var.entity_id))
-    error_message = "entity_id must be 2-8 lowercase letters or digits, starting with a letter."
-  }
-}
-
 variable "partition" {
   description = "AWS partition used to build ARNs."
   type        = string
