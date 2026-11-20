@@ -1,0 +1,14 @@
+{
+  "name": "entity-factory-local",
+  "description": "Team plugins for working on the Entity Factory (regulated AWS landing zones)",
+  "owner": {
+    "name": "Platform team"
+  },
+  "plugins": [
+    {
+      "name": "entity-factory",
+      "source": "./plugin",
+      "description": "Skills, reviewer sub-agents, commands and a no-apply guard hook for the Entity Factory"
+    }
+  ]
+}

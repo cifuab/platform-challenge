@@ -1,0 +1,11 @@
+{
+  "name": "entity-factory",
+  "displayName": "Entity Factory",
+  "version": "1.0.0",
+  "description": "Work safely on regulated AWS landing zones: guardrail and evidence skills, security/compliance/product reviewer sub-agents, validation commands and a hook that blocks apply and mutating AWS calls",
+  "author": {
+    "name": "Platform team"
+  },
+  "license": "MIT",
+  "keywords": ["aws", "terraform", "terragrunt", "landing-zone", "dora", "platform"]
+}
