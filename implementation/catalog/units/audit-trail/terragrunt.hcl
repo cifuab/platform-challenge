@@ -25,6 +25,7 @@ inputs = {
   management_account_id  = include.root.locals.management_account_id
   log_archive_account_id = dependency.organization.outputs.account_ids["log-archive"]
   account_ids            = concat(values(dependency.organization.outputs.account_ids), [include.root.locals.management_account_id])
+  state_bucket_name      = include.root.locals.state_bucket
   query_regions          = distinct(concat(include.root.locals.allowed_regions, ["us-east-1"]))
   object_lock_mode       = include.root.locals.entity.compliance.object_lock_mode
   retention_years        = include.root.locals.entity.compliance.log_retention_years

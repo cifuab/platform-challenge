@@ -1,0 +1,21 @@
+-- Which human session (Identity Center role or break-glass user) read or changed which S3 object or
+-- DynamoDB item: the AWS-level answer to "who looked at this customer's record". Pipeline and
+-- read-only roles never appear here, because their data reads are denied (readers-no-data SCP).
+-- Application-level access (a back-office user opening a customer) is logged by the product.
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       account,
+       useridentity.arn AS principal,
+       useridentity.sessioncontext.sourceidentity AS source_identity,
+       eventsource,
+       eventname,
+       transform(resources, r -> r.arn) AS resource_arns,
+       errorcode
+FROM ${database}.${table}
+WHERE day BETWEEN ? AND ?
+  AND (useridentity.arn LIKE '%:assumed-role/AWSReservedSSO_%' OR useridentity.arn LIKE '%:user/break-glass/%')
+  AND (
+        (eventsource = 's3.amazonaws.com' AND eventname IN ('GetObject', 'HeadObject', 'SelectObjectContent', 'PutObject', 'CopyObject', 'DeleteObject', 'DeleteObjects', 'RestoreObject'))
+     OR (eventsource = 'dynamodb.amazonaws.com' AND eventname IN ('GetItem', 'BatchGetItem', 'Query', 'Scan', 'ExecuteStatement', 'BatchExecuteStatement', 'ExecuteTransaction', 'TransactGetItems', 'PutItem', 'UpdateItem', 'DeleteItem', 'BatchWriteItem', 'TransactWriteItems'))
+  )
+ORDER BY eventtime;

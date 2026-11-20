@@ -41,6 +41,7 @@ variables {
   management_account_id  = "111111111111"
   log_archive_account_id = "222222222222"
   account_ids            = ["222222222222", "111111111111", "333333333333"]
+  state_bucket_name      = "de-tfstate-111111111111"
   query_regions          = ["eu-central-1", "us-east-1"]
   object_lock_mode       = "COMPLIANCE"
   retention_years        = 7
@@ -123,9 +124,17 @@ run "nobody_can_delete_or_read_over_plain_http" {
   assert {
     condition = one([
       for s in jsondecode(aws_s3_bucket_policy.audit.policy).Statement :
-      s.Condition.StringEquals["aws:PrincipalOrgID"] if s.Sid == "ConfigRecorderRolesOfThisOrg"
+      s.Condition.StringEquals["aws:PrincipalOrgID"] if s.Sid == "ConfigRecorderRolesWriteOnlyTheirOwnHistory"
     ]) == "o-exampleorg1"
     error_message = "The per-account Config recorder roles may deliver only if they belong to this organization."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_s3_bucket_policy.audit.policy).Statement : s.Resource
+      if s.Sid == "ConfigRecorderRolesWriteOnlyTheirOwnHistory"
+    ]) == "arn:aws:s3:::de-audit-logs-222222222222/config/AWSLogs/$${aws:PrincipalAccount}/Config/*"
+    error_message = "A recorder role writes only under its own account id, so no account (management included) can forge another's Config history."
   }
 }
 
@@ -143,6 +152,22 @@ run "key_and_trail_are_bound_to_each_other" {
       s.Condition.StringEquals["aws:SourceArn"] if s.Sid == "OrgTrailEncryptsLogs"
     ]) == "arn:aws:cloudtrail:eu-central-1:111111111111:trail/de-org-trail"
     error_message = "CloudTrail may only use the key for this entity's org trail."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.audit.policy).Statement : s.Condition
+      if s.Sid == "OrgTrailDescribesTheKey"
+    ]) == { StringEquals = { "aws:SourceArn" = "arn:aws:cloudtrail:eu-central-1:111111111111:trail/de-org-trail" } }
+    error_message = "DescribeKey carries no encryption context: it must be conditioned on the trail ARN only, or trail creation fails."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.audit.policy).Statement : s.Action
+      if s.Sid == "OrgTrailDecryptsForTheBucketKey"
+    ]) == "kms:Decrypt"
+    error_message = "With an S3 Bucket Key, CloudTrail needs kms:Decrypt to create or update the trail."
   }
 
   assert {
@@ -173,6 +198,31 @@ run "key_and_trail_are_bound_to_each_other" {
     ]) == tolist(["true"])
     error_message = "Data events on the archive must be read-only (writes would loop)."
   }
+
+  assert {
+    condition = one([
+      for selector in aws_cloudtrail.org.advanced_event_selector : one([
+        for field in selector.field_selector : field.starts_with if field.field == "resources.ARN"
+      ]) if selector.name == "Writes to the Terraform state"
+    ]) == tolist(["arn:aws:s3:::de-tfstate-111111111111/"])
+    error_message = "Every write to the Terraform state is logged (state tampering alerts SEV1)."
+  }
+
+  assert {
+    condition = alltrue([
+      for type in ["AWS::S3::Object", "AWS::DynamoDB::Table"] : contains(flatten([
+        for selector in aws_cloudtrail.org.advanced_event_selector : [
+          for field in selector.field_selector : field.starts_with if field.field == "userIdentity.arn"
+        ] if selector.name == "Human access to ${type} data"
+      ]), "arn:aws:sts::333333333333:assumed-role/AWSReservedSSO_")
+    ])
+    error_message = "Human (Identity Center) access to S3 objects and DynamoDB items is logged in every account."
+  }
+
+  assert {
+    condition     = strcontains(aws_athena_named_query.audit["80-identity-center-activity"].query, "identitystore-scim.amazonaws.com") && strcontains(aws_athena_named_query.audit["80-identity-center-activity"].query, "'PatchGroup'")
+    error_message = "SCIM membership changes (JIT) are PatchGroup events from identitystore-scim."
+  }
 }
 
 run "delivery_gap_pages_and_auditors_can_query" {
@@ -199,8 +249,8 @@ run "delivery_gap_pages_and_auditors_can_query" {
   }
 
   assert {
-    condition     = length(aws_athena_named_query.audit) >= 8
-    error_message = "Auditors get the saved evidence queries."
+    condition     = length(aws_athena_named_query.audit) >= 10
+    error_message = "Auditors get the saved evidence queries, including human data access."
   }
 }
 

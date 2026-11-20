@@ -50,12 +50,22 @@ variable "log_archive_account_id" {
 }
 
 variable "account_ids" {
-  description = "Every account id of the entity (management included), used for Athena partition projection."
+  description = "Every account id of the entity (management included), used for Athena partition projection and to recognise human sessions in data events."
   type        = list(string)
 
   validation {
     condition     = length(var.account_ids) > 0 && alltrue([for id in var.account_ids : can(regex("^[0-9]{12}$", id))])
     error_message = "account_ids must be a non-empty list of 12-digit account ids."
+  }
+}
+
+variable "state_bucket_name" {
+  description = "Terraform state bucket of the entity (implementation/bootstrap). Every write to it is logged as a data event."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.state_bucket_name))
+    error_message = "state_bucket_name must be a valid S3 bucket name."
   }
 }
 

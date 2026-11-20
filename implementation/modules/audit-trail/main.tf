@@ -22,12 +22,31 @@ locals {
         Sid       = "OrgTrailEncryptsLogs"
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
-        Action    = ["kms:GenerateDataKey*", "kms:DescribeKey"]
+        Action    = "kms:GenerateDataKey*"
         Resource  = "*"
         Condition = {
           StringEquals = { "aws:SourceArn" = local.trail_arn }
           StringLike   = { "kms:EncryptionContext:aws:cloudtrail:arn" = "arn:${local.p}:cloudtrail:*:${var.management_account_id}:trail/*" }
         }
+      },
+      {
+        # DescribeKey carries no encryption context, so it can't share the statement above
+        # (CloudTrail user guide, "Enable CloudTrail to describe KMS key properties").
+        Sid       = "OrgTrailDescribesTheKey"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "kms:DescribeKey"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:SourceArn" = local.trail_arn } }
+      },
+      {
+        # The archive uses an S3 Bucket Key, so creating or updating the trail needs kms:Decrypt.
+        Sid       = "OrgTrailDecryptsForTheBucketKey"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:SourceArn" = local.trail_arn } }
       },
       {
         Sid       = "ConfigEncryptsSnapshotsForThisOrgOnly"
@@ -120,12 +139,24 @@ locals {
         }
       },
       {
-        # Config may also deliver with the per-account recorder role (modules/account-baseline).
-        Sid       = "ConfigRecorderRolesOfThisOrg"
+        # Config may also deliver with the per-account recorder role (modules/account-baseline). Each
+        # recorder can only write under its own account id, so no account can forge another's history.
+        Sid       = "ConfigRecorderRolesCheckTheBucket"
         Effect    = "Allow"
         Principal = { AWS = "*" }
-        Action    = ["s3:GetBucketAcl", "s3:ListBucket", "s3:PutObject"]
-        Resource  = [local.bucket_arn, "${local.bucket_arn}/config/AWSLogs/*/Config/*"]
+        Action    = ["s3:GetBucketAcl", "s3:ListBucket"]
+        Resource  = local.bucket_arn
+        Condition = {
+          StringEquals = { "aws:PrincipalOrgID" = var.organization_id }
+          ArnLike      = { "aws:PrincipalArn" = "arn:${local.p}:iam::*:role/platform-config-recorder" }
+        }
+      },
+      {
+        Sid       = "ConfigRecorderRolesWriteOnlyTheirOwnHistory"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "s3:PutObject"
+        Resource  = "${local.bucket_arn}/config/AWSLogs/$${aws:PrincipalAccount}/Config/*"
         Condition = {
           StringEquals = { "aws:PrincipalOrgID" = var.organization_id }
           ArnLike      = { "aws:PrincipalArn" = "arn:${local.p}:iam::*:role/platform-config-recorder" }
@@ -133,6 +164,16 @@ locals {
       },
     ]
   }
+
+  # Human sessions (Identity Center roles and break-glass users) in any account of the entity. Their
+  # reads and writes of S3 objects and DynamoDB items are logged as data events: the AWS-level answer
+  # to "who looked at this customer's record". Application-level access logs are the product's part.
+  human_principal_prefixes = concat(
+    [for id in sort(var.account_ids) : "arn:${local.p}:sts::${id}:assumed-role/AWSReservedSSO_"],
+    ["arn:${local.p}:iam::${var.management_account_id}:user/break-glass/"],
+  )
+
+  human_data_resource_types = ["AWS::S3::Object", "AWS::DynamoDB::Table"]
 
   query_vars = {
     table     = "cloudtrail_logs"
@@ -153,7 +194,8 @@ locals {
     "50-denied-by-guardrails"     = "Requests denied by SCPs, RCPs or IAM (attempts to bypass controls)"
     "60-audit-log-reads"          = "Who read the audit logs themselves"
     "70-console-sign-ins"         = "Console sign-ins, with MFA flag and source IP"
-    "80-identity-center-activity" = "Identity Center assignment and permission-set changes"
+    "80-identity-center-activity" = "Identity Center assignment and permission-set changes, and SCIM group changes (JIT)"
+    "90-human-data-access"        = "Which human session read or changed which S3 object or DynamoDB item"
   }
 }
 
@@ -329,6 +371,55 @@ resource "aws_cloudtrail" "org" {
     field_selector {
       field       = "resources.ARN"
       starts_with = ["${local.bucket_arn}/"]
+    }
+  }
+
+  # Writes to the Terraform state: a planted resource would be destroyed by the next apply, so every
+  # write is evidence and alerts SEV1 unless the pipeline made it (alert catalog: guardrail-tampering).
+  advanced_event_selector {
+    name = "Writes to the Terraform state"
+
+    field_selector {
+      field  = "eventCategory"
+      equals = ["Data"]
+    }
+
+    field_selector {
+      field  = "resources.type"
+      equals = ["AWS::S3::Object"]
+    }
+
+    field_selector {
+      field  = "readOnly"
+      equals = ["false"]
+    }
+
+    field_selector {
+      field       = "resources.ARN"
+      starts_with = ["arn:${local.p}:s3:::${var.state_bucket_name}/"]
+    }
+  }
+
+  dynamic "advanced_event_selector" {
+    for_each = toset(local.human_data_resource_types)
+
+    content {
+      name = "Human access to ${advanced_event_selector.value} data"
+
+      field_selector {
+        field  = "eventCategory"
+        equals = ["Data"]
+      }
+
+      field_selector {
+        field  = "resources.type"
+        equals = [advanced_event_selector.value]
+      }
+
+      field_selector {
+        field       = "userIdentity.arn"
+        starts_with = local.human_principal_prefixes
+      }
     }
   }
 

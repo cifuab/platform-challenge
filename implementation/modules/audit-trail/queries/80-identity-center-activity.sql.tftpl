@@ -1,5 +1,7 @@
 -- Access model changes: Identity Center assignments and permission sets, and IdP group membership
--- changes synced through SCIM (how JIT elevation shows up).
+-- changes. The IdP syncs memberships through SCIM, which CloudTrail logs as PatchGroup from
+-- identitystore-scim.amazonaws.com (how JIT elevation shows up); direct Identity Store API calls
+-- appear as CreateGroupMembership / DeleteGroupMembership.
 -- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
 SELECT eventtime,
        useridentity.arn AS principal,
@@ -8,12 +10,12 @@ SELECT eventtime,
        requestparameters,
        errorcode
 FROM ${database}.${table}
-WHERE eventsource IN ('sso.amazonaws.com', 'identitystore.amazonaws.com')
+WHERE eventsource IN ('sso.amazonaws.com', 'identitystore.amazonaws.com', 'identitystore-scim.amazonaws.com')
   AND eventname IN (
     'CreateAccountAssignment', 'DeleteAccountAssignment', 'CreatePermissionSet', 'UpdatePermissionSet',
     'DeletePermissionSet', 'AttachManagedPolicyToPermissionSet', 'DetachManagedPolicyFromPermissionSet',
     'PutInlinePolicyToPermissionSet', 'DeleteInlinePolicyFromPermissionSet', 'ProvisionPermissionSet',
-    'CreateGroupMembership', 'DeleteGroupMembership'
+    'CreateGroupMembership', 'DeleteGroupMembership', 'PatchGroup'
   )
   AND day BETWEEN ? AND ?
 ORDER BY eventtime;
