@@ -1,0 +1,29 @@
+# Terraform / Terragrunt
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+.terraform.lock.hcl
+.terragrunt-cache/
+.terragrunt-stack/
+.terragrunt-local-state/
+
+# Local tooling (downloaded by implementation/scripts/bootstrap-tools.ps1|.sh)
+.tools/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Editors / OS
+.idea/
+.DS_Store
+Thumbs.db
+
+# Never commit secrets or real credentials
+*.pem
+*.key
+.env
+.env.*
