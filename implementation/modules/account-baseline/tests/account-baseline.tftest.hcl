@@ -36,18 +36,18 @@ override_resource {
 }
 
 variables {
-  entity_id             = "nl"
-  account_name          = "prod"
-  account_id            = "666666666666"
-  management_account_id = "111111111111"
-  backup_account_id     = "444444444444"
-  home_region           = "eu-central-1"
-  allowed_regions       = ["eu-central-1", "eu-west-1"]
-  alert_bus_arn         = "arn:aws:events:eu-central-1:222222222222:event-bus/nl-platform-alerts"
+  entity_id         = "nl"
+  account_name      = "prod"
+  account_id        = "666666666666"
+  backup_account_id = "444444444444"
+  home_region       = "eu-central-1"
+  allowed_regions   = ["eu-central-1", "eu-west-1"]
+  alert_bus_arn     = "arn:aws:events:eu-central-1:222222222222:event-bus/nl-platform-alerts"
   alert_catalog = {
     for id, alert in yamldecode(file("../../alerts/alert-catalog.yaml")).alerts :
     id => merge(alert, { event_pattern = jsonencode(alert.event_pattern) })
   }
+  management_watch_regions = yamldecode(file("../../alerts/alert-catalog.yaml")).management_watch_regions
   config_delivery = {
     bucket_name   = "nl-audit-logs-333333333333"
     s3_key_prefix = "config"
@@ -98,6 +98,14 @@ run "prod_gets_bounded_deploy_roles_for_its_github_environment" {
     condition     = jsondecode(aws_iam_role_policy.deploy_app_roles["payments-api"].policy).Statement[0].Resource == "arn:aws:iam::666666666666:role/app-*"
     error_message = "Product teams manage only app-* roles."
   }
+
+  assert {
+    condition = length(setsubtract(
+      ["iam:*OpenIDConnectProvider*", "iam:*SAMLProvider*", "iam:CreateUser", "iam:CreateAccessKey"],
+      one([for s in jsondecode(aws_iam_policy.workload_boundary["boundary"].policy).Statement : s.Action if s.Sid == "NoIdentityProvidersUsersOrKeys"])
+    )) == 0
+    error_message = "Deploy roles can't add identity providers (outside federation into app roles) or long-lived credentials."
+  }
 }
 
 run "prod_forwards_only_alerts_it_can_raise" {
@@ -114,8 +122,8 @@ run "prod_forwards_only_alerts_it_can_raise" {
   }
 
   assert {
-    condition     = length([for key in keys(aws_cloudwatch_event_rule.forward) : key if endswith(key, "/us-east-1")]) == 0
-    error_message = "Workload accounts never create rules outside the approved regions (residency SCP)."
+    condition     = alltrue([for rule in values(aws_cloudwatch_event_rule.forward) : contains(["eu-central-1", "eu-west-1"], rule.region)])
+    error_message = "Workload accounts never create rules outside the approved regions (residency SCP), not even for sign-in alerts."
   }
 
   assert {
@@ -154,11 +162,6 @@ run "recording_encryption_and_backups_are_on" {
     ]) == "arn:aws:iam::444444444444:root"
     error_message = "The backup account can read local recovery points to copy them."
   }
-
-  assert {
-    condition     = contains(jsondecode(aws_iam_role_policy.platform_readonly_no_data.policy).Statement[0].Action, "s3:GetObject")
-    error_message = "The plan role can't read customer data."
-  }
 }
 
 run "security_account_forwards_findings_and_has_no_deploy_roles" {
@@ -178,6 +181,11 @@ run "security_account_forwards_findings_and_has_no_deploy_roles" {
     condition     = contains(keys(aws_cloudwatch_event_rule.forward), "guardduty-high/eu-west-1") && contains(keys(aws_cloudwatch_event_rule.forward), "securityhub-critical/eu-central-1")
     error_message = "The delegated-admin security account forwards findings for the whole entity."
   }
+
+  assert {
+    condition     = !contains(keys(aws_cloudwatch_event_rule.forward), "securityhub-critical/eu-west-1")
+    error_message = "Security Hub aggregates linked regions into the home region; forwarding from both would page twice."
+  }
 }
 
 run "management_forwards_global_events_from_us_east_1" {
@@ -193,12 +201,20 @@ run "management_forwards_global_events_from_us_east_1" {
       for alert in ["root-activity", "break-glass-sign-in", "access-model-change-outside-pipeline"] :
       contains(keys(aws_cloudwatch_event_rule.forward), "${alert}/us-east-1")
     ])
-    error_message = "Sign-in and Organizations events are delivered in us-east-1 and must be forwarded from there."
+    error_message = "Global-service events are delivered in us-east-1 and must be forwarded from there."
   }
 
   assert {
-    condition     = !contains(keys(aws_cloudwatch_event_rule.forward), "guardrail-tampering/us-east-1")
-    error_message = "Only alerts marked global are forwarded from us-east-1."
+    condition = alltrue([
+      for pair in setproduct(["root-activity", "break-glass-sign-in"], ["us-west-2", "us-east-2", "eu-north-1", "ap-southeast-2"]) :
+      contains(keys(aws_cloudwatch_event_rule.forward), "${pair[0]}/${pair[1]}")
+    ])
+    error_message = "Sign-ins are recorded where they happen (regional sign-in endpoints): the management account watches every default region."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_cloudwatch_event_rule.forward), "guardrail-tampering/us-east-1") && !contains(keys(aws_cloudwatch_event_rule.forward), "access-model-change-outside-pipeline/us-west-2")
+    error_message = "Only alerts marked global (us-east-1) or every_region (all default regions) leave the approved regions."
   }
 }
 

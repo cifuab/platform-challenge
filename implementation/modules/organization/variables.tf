@@ -8,6 +8,22 @@ variable "entity_id" {
   }
 }
 
+variable "partition" {
+  description = "AWS partition used to build ARNs."
+  type        = string
+  default     = "aws"
+}
+
+variable "management_account_id" {
+  description = "Management account (home of platform-plan, the only principal platform-readonly trusts)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.management_account_id))
+    error_message = "management_account_id must be a 12-digit account id."
+  }
+}
+
 variable "home_region" {
   description = "Home region of the entity (Identity Center, Security Hub aggregation, alert bus)."
   type        = string

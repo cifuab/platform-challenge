@@ -34,11 +34,6 @@ variable "account_id" {
   }
 }
 
-variable "management_account_id" {
-  description = "Management account id: its platform-plan role may assume platform-readonly here."
-  type        = string
-}
-
 variable "backup_account_id" {
   description = "Backup account id: it may read local recovery points to copy them into the central vault."
   type        = string
@@ -65,6 +60,17 @@ variable "global_events_region" {
   default     = "us-east-1"
 }
 
+variable "management_watch_regions" {
+  description = "Regions enabled by default in every AWS account. The management account (outside SCPs) forwards alerts marked every_region from all of them, because sign-ins are recorded in the region where they happen."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for region in var.management_watch_regions : can(regex("^[a-z]{2}-[a-z]+-[0-9]$", region))])
+    error_message = "management_watch_regions must be region codes."
+  }
+}
+
 variable "alert_bus_arn" {
   description = "ARN of the entity alert bus (modules/alerting)."
   type        = string
@@ -78,8 +84,10 @@ variable "alert_catalog" {
     runbook       = string
     event_pattern = string
     forward = object({
-      accounts = list(string)
-      global   = bool
+      accounts         = list(string)
+      global           = bool
+      every_region     = optional(bool, false)
+      home_region_only = optional(bool, false)
     })
   }))
 }

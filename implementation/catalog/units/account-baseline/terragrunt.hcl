@@ -44,16 +44,16 @@ inputs = {
   # The management account runs with the pipeline's own credentials; members are assumed into.
   tg_assume_role_arn = local.account == "management" ? null : "arn:${include.root.locals.partition}:iam::${dependency.organization.outputs.account_ids[local.account]}:role/${include.root.locals.member_role}"
 
-  entity_id             = include.root.locals.id
-  partition             = include.root.locals.partition
-  account_name          = local.account
-  account_id            = local.account == "management" ? include.root.locals.management_account_id : dependency.organization.outputs.account_ids[local.account]
-  management_account_id = include.root.locals.management_account_id
-  backup_account_id     = dependency.organization.outputs.account_ids["backup"]
-  home_region           = include.root.locals.home_region
-  allowed_regions       = include.root.locals.allowed_regions
-  alert_bus_arn         = dependency.alerting.outputs.bus_arn
-  alert_catalog         = include.root.locals.alert_catalog
+  entity_id                = include.root.locals.id
+  partition                = include.root.locals.partition
+  account_name             = local.account
+  account_id               = local.account == "management" ? include.root.locals.management_account_id : dependency.organization.outputs.account_ids[local.account]
+  backup_account_id        = dependency.organization.outputs.account_ids["backup"]
+  home_region              = include.root.locals.home_region
+  allowed_regions          = include.root.locals.allowed_regions
+  management_watch_regions = include.root.locals.catalog.management_watch_regions
+  alert_bus_arn            = dependency.alerting.outputs.bus_arn
+  alert_catalog            = include.root.locals.alert_catalog
   config_delivery = {
     bucket_name   = dependency.audit_trail.outputs.bucket_name
     s3_key_prefix = dependency.audit_trail.outputs.config_s3_key_prefix

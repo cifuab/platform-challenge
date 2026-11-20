@@ -1,5 +1,6 @@
 locals {
-  # Trusted access for the services the blueprint uses org-wide.
+  # Trusted access for the services the blueprint uses org-wide. The list is authoritative: anything
+  # enabled outside it (for example during the setup ceremony) would be disabled on the next apply.
   service_access_principals = sort([
     "access-analyzer.amazonaws.com",
     "backup.amazonaws.com",
@@ -9,6 +10,7 @@ locals {
     "guardduty.amazonaws.com",
     "iam.amazonaws.com",
     "malware-protection.guardduty.amazonaws.com",
+    "member.org.stacksets.cloudformation.amazonaws.com",
     "securityhub.amazonaws.com",
     "sso.amazonaws.com",
   ])
@@ -40,6 +42,61 @@ locals {
     Prod      = aws_organizations_organizational_unit.prod.id
     Suspended = aws_organizations_organizational_unit.suspended.id
   }
+
+  # platform-readonly must exist before the first plan of any member unit, so it can't be created by
+  # those units (modules/account-baseline). A service-managed StackSet creates it in every account
+  # of the organization, including accounts added later. "Read-only" never means customer data: the
+  # readers-no-data SCP (modules/guardrails) denies data reads on top of this inline deny.
+  readonly_role_template = {
+    AWSTemplateFormatVersion = "2010-09-09"
+    Description              = "platform-readonly: plans and drift checks of the ${var.entity_id} platform pipeline (no customer data)"
+    Resources = {
+      PlatformReadonly = {
+        Type = "AWS::IAM::Role"
+        Properties = {
+          RoleName           = "platform-readonly"
+          MaxSessionDuration = 3600
+          AssumeRolePolicyDocument = {
+            Version = "2012-10-17"
+            Statement = [{
+              Effect    = "Allow"
+              Principal = { AWS = "arn:${var.partition}:iam::${var.management_account_id}:role/platform-plan" }
+              Action    = "sts:AssumeRole"
+            }]
+          }
+          ManagedPolicyArns = ["arn:${var.partition}:iam::aws:policy/ReadOnlyAccess"]
+          Policies = [{
+            PolicyName = "no-customer-data"
+            PolicyDocument = {
+              Version = "2012-10-17"
+              Statement = [{
+                Sid    = "PlanningIsNotDataAccess"
+                Effect = "Deny"
+                Action = [
+                  "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:GetRecords", "dynamodb:PartiQLSelect",
+                  "dynamodb:Query", "dynamodb:Scan", "kinesis:GetRecords", "kms:Decrypt", "logs:FilterLogEvents",
+                  "logs:GetLogEvents", "logs:StartQuery", "rds-data:ExecuteStatement", "s3:GetObject",
+                  "s3:GetObjectVersion", "secretsmanager:GetSecretValue", "sqs:ReceiveMessage", "ssm:GetParameter",
+                  "ssm:GetParameters", "ssm:GetParametersByPath",
+                ]
+                Resource = "*"
+              }]
+            }
+          }]
+        }
+      }
+    }
+  }
+}
+
+# The setup ceremony enables the IAM Identity Center organization instance, which creates the
+# organization (runbooks/new-entity.md). The blueprint adopts that organization instead of trying to
+# create a second one.
+data "aws_organizations_organization" "existing" {}
+
+import {
+  to = aws_organizations_organization.this
+  id = data.aws_organizations_organization.existing.id
 }
 
 resource "aws_organizations_organization" "this" {
@@ -135,4 +192,46 @@ resource "aws_backup_global_settings" "this" {
   }
 
   depends_on = [aws_organizations_organization.this]
+}
+
+# ---------------------------------------------------------------------------------------------------
+# platform-readonly in every member account, before any member unit is planned (first-apply order)
+# ---------------------------------------------------------------------------------------------------
+resource "aws_cloudformation_stack_set" "platform_readonly" {
+  name             = "platform-readonly"
+  description      = "Read-only role for the platform pipeline's plans in every member account"
+  permission_model = "SERVICE_MANAGED"
+  call_as          = "SELF"
+  capabilities     = ["CAPABILITY_NAMED_IAM"]
+  template_body    = jsonencode(local.readonly_role_template)
+
+  auto_deployment {
+    enabled                          = true
+    retain_stacks_on_account_removal = false
+  }
+
+  operation_preferences {
+    failure_tolerance_count = 0
+    max_concurrent_count    = 10
+  }
+
+  lifecycle {
+    # Set by AWS for service-managed StackSets.
+    ignore_changes = [administration_role_arn]
+  }
+
+  depends_on = [aws_organizations_organization.this]
+}
+
+resource "aws_cloudformation_stack_set_instance" "platform_readonly" {
+  stack_set_name            = aws_cloudformation_stack_set.platform_readonly.name
+  call_as                   = "SELF"
+  stack_set_instance_region = var.home_region
+
+  # IAM is global: one stack per account, deployed from the home region to every OU under the root.
+  deployment_targets {
+    organizational_unit_ids = [local.root_id]
+  }
+
+  depends_on = [aws_organizations_account.this]
 }

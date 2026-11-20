@@ -4,35 +4,28 @@ locals {
   regions     = toset(var.allowed_regions)
 
   # --------------------------------------------------------------------------------------------------
-  # Event forwarding: catalog alerts that this account must forward, in every approved region, plus
-  # the global-events region for the management account.
+  # Event forwarding: catalog alerts that this account must forward, from these regions:
+  #   - every approved region (member accounts can't use any other: residency SCP);
+  #   - only the home region for findings that Security Hub already aggregates there;
+  #   - in the management account, which is outside SCPs: also us-east-1 for global-service events,
+  #     and every default region for sign-ins, which AWS records where the user signed in (ADR-0007).
   # --------------------------------------------------------------------------------------------------
   forwarded_alerts = {
     for id, alert in var.alert_catalog : id => alert
     if contains(alert.forward.accounts, "all") || contains(alert.forward.accounts, var.account_name)
   }
 
-  forwarding_rules = merge(
-    {
-      for pair in setproduct(keys(local.forwarded_alerts), var.allowed_regions) :
-      "${pair[0]}/${pair[1]}" => { alert = pair[0], region = pair[1] }
-    },
-    {
-      for id, alert in local.forwarded_alerts : "${id}/${var.global_events_region}" => { alert = id, region = var.global_events_region }
-      if var.account_name == "management" && alert.forward.global && !contains(var.allowed_regions, var.global_events_region)
-    },
-  )
-
-  deny_data_plane_reads = {
-    Sid    = "PlanningIsNotDataAccess"
-    Effect = "Deny"
-    Action = [
-      "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "kms:Decrypt",
-      "rds-data:ExecuteStatement", "s3:GetObject", "s3:GetObjectVersion", "secretsmanager:GetSecretValue",
-      "sqs:ReceiveMessage", "ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath",
-    ]
-    Resource = "*"
+  forwarding_regions = {
+    for id, alert in local.forwarded_alerts : id => alert.forward.home_region_only ? toset([var.home_region]) : toset(concat(
+      var.allowed_regions,
+      var.account_name == "management" && alert.forward.global ? [var.global_events_region] : [],
+      var.account_name == "management" && alert.forward.every_region ? var.management_watch_regions : [],
+    ))
   }
+
+  forwarding_rules = merge([
+    for id, regions in local.forwarding_regions : { for region in regions : "${id}/${region}" => { alert = id, region = region } }
+  ]...)
 
   boundary_arn = "arn:${local.p}:iam::${var.account_id}:policy/platform-workload-boundary"
   app_roles    = "arn:${local.p}:iam::${var.account_id}:role/app-*"
@@ -196,34 +189,9 @@ resource "aws_cloudwatch_event_target" "forward" {
 }
 
 # ---------------------------------------------------------------------------------------------------
-# Platform pipeline: read-only role for plans (no customer data)
-# ---------------------------------------------------------------------------------------------------
-resource "aws_iam_role" "platform_readonly" {
-  name                 = "platform-readonly"
-  max_session_duration = 3600
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { AWS = "arn:${local.p}:iam::${var.management_account_id}:role/platform-plan" }
-      Action    = "sts:AssumeRole"
-    }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "platform_readonly" {
-  role       = aws_iam_role.platform_readonly.name
-  policy_arn = "arn:${local.p}:iam::aws:policy/ReadOnlyAccess"
-}
-
-resource "aws_iam_role_policy" "platform_readonly_no_data" {
-  name   = "no-customer-data"
-  role   = aws_iam_role.platform_readonly.id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [local.deny_data_plane_reads] })
-}
-
-# ---------------------------------------------------------------------------------------------------
-# Product teams: GitHub OIDC deploy roles, bounded (workload accounts only) — the day-1 contract
+# Product teams: GitHub OIDC deploy roles, bounded (workload accounts only) — the day-1 contract.
+# platform-readonly (the plan pipeline's role) is created by a StackSet in modules/organization, so it
+# exists before this unit is first planned.
 # ---------------------------------------------------------------------------------------------------
 resource "aws_iam_openid_connect_provider" "github" {
   for_each = local.is_workload ? toset(["github"]) : toset([])
@@ -237,7 +205,7 @@ resource "aws_iam_policy" "workload_boundary" {
   # checkov:skip=CKV_AWS_63:Permissions boundary ceiling (see CKV_AWS_62)
   # checkov:skip=CKV_AWS_286:Escalation is prevented by the RolesMustKeepThisBoundary and BoundaryCannotBeRemoved statements
   # checkov:skip=CKV_AWS_287:Permissions boundary ceiling (see CKV_AWS_62)
-  # checkov:skip=CKV_AWS_288:Permissions boundary ceiling; the RCP data perimeter prevents exfiltration outside the entity
+  # checkov:skip=CKV_AWS_288:Permissions boundary ceiling (see CKV_AWS_62); data exfiltration is bounded by the residency SCP and the inbound RCP perimeter, and the outbound resource perimeter is a production-readiness gate (ADR-0005)
   # checkov:skip=CKV_AWS_289:Permissions boundary ceiling (see CKV_AWS_62)
   # checkov:skip=CKV_AWS_290:Permissions boundary ceiling (see CKV_AWS_62)
   # checkov:skip=CKV_AWS_355:Permissions boundary ceiling (see CKV_AWS_62)
@@ -274,6 +242,17 @@ resource "aws_iam_policy" "workload_boundary" {
         Sid      = "BoundaryCannotBeRemoved"
         Effect   = "Deny"
         Action   = ["iam:DeleteRolePermissionsBoundary"]
+        Resource = "*"
+      },
+      {
+        # New identity providers would let outsiders federate into app roles; users and keys are
+        # long-lived credentials. Both are Platform decisions (ADR-0004).
+        Sid    = "NoIdentityProvidersUsersOrKeys"
+        Effect = "Deny"
+        Action = [
+          "iam:*OpenIDConnectProvider*", "iam:*SAMLProvider*",
+          "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser",
+        ]
         Resource = "*"
       },
     ]

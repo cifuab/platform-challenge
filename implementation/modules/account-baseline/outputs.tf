@@ -12,8 +12,3 @@ output "local_backup_vault" {
   description = "Local backup vault name (workload accounts only)."
   value       = one([for vault in aws_backup_vault.local : vault.name])
 }
-
-output "platform_readonly_role_arn" {
-  description = "Role the platform plan pipeline assumes in this account."
-  value       = aws_iam_role.platform_readonly.arn
-}

@@ -1,18 +1,28 @@
 mock_provider "aws" {
   override_during = plan
 
-  mock_resource "aws_organizations_organization" {
+  mock_data "aws_organizations_organization" {
     defaults = {
-      id                = "o-exampleorg1"
-      arn               = "arn:aws:organizations::111111111111:organization/o-exampleorg1"
-      master_account_id = "111111111111"
-      roots = [{
-        id           = "r-ab12"
-        arn          = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-        name         = "Root"
-        policy_types = []
-      }]
+      id = "o-exampleorg1"
     }
+  }
+}
+
+# The organization is imported (the setup ceremony creates it), and imports can't be served by a mock
+# provider: terraform test requires an override for the imported resource.
+override_resource {
+  target          = aws_organizations_organization.this
+  override_during = plan
+  values = {
+    id                = "o-exampleorg1"
+    arn               = "arn:aws:organizations::111111111111:organization/o-exampleorg1"
+    master_account_id = "111111111111"
+    roots = [{
+      id           = "r-ab12"
+      arn          = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      name         = "Root"
+      policy_types = []
+    }]
   }
 }
 
@@ -47,9 +57,10 @@ override_resource {
 }
 
 variables {
-  entity_id       = "de"
-  home_region     = "eu-central-1"
-  allowed_regions = ["eu-central-1", "eu-west-1"]
+  entity_id             = "de"
+  management_account_id = "111111111111"
+  home_region           = "eu-central-1"
+  allowed_regions       = ["eu-central-1", "eu-west-1"]
   accounts = {
     security      = { ou = "Security", email = "aws-root+de-security@de.example.com" }
     "log-archive" = { ou = "Security", email = "aws-root+de-log-archive@de.example.com" }
@@ -144,6 +155,37 @@ run "security_services_are_delegated_to_the_security_account" {
   assert {
     condition     = aws_backup_global_settings.this.global_settings["isCrossAccountBackupEnabled"] == "true"
     error_message = "Cross-account backup copies must be enabled for the central vault."
+  }
+}
+
+run "plan_role_exists_in_every_account_before_member_plans" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudformation_stack_set.platform_readonly.permission_model == "SERVICE_MANAGED" && aws_cloudformation_stack_set.platform_readonly.auto_deployment[0].enabled
+    error_message = "A service-managed StackSet creates platform-readonly in every account, including accounts added later."
+  }
+
+  assert {
+    condition     = aws_cloudformation_stack_set_instance.platform_readonly.deployment_targets[0].organizational_unit_ids == toset(["r-ab12"])
+    error_message = "The StackSet targets the whole organization (the root)."
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudformation_stack_set.platform_readonly.template_body).Resources.PlatformReadonly.Properties.AssumeRolePolicyDocument.Statement[0].Principal == {
+      AWS = "arn:aws:iam::111111111111:role/platform-plan"
+    }
+    error_message = "platform-readonly trusts only this entity's plan pipeline."
+  }
+
+  assert {
+    condition     = contains(jsondecode(aws_cloudformation_stack_set.platform_readonly.template_body).Resources.PlatformReadonly.Properties.Policies[0].PolicyDocument.Statement[0].Action, "dynamodb:PartiQLSelect")
+    error_message = "platform-readonly can't read customer data, PartiQL included."
+  }
+
+  assert {
+    condition     = contains(aws_organizations_organization.this.aws_service_access_principals, "member.org.stacksets.cloudformation.amazonaws.com")
+    error_message = "Trusted access for StackSets (activated in the setup ceremony) must stay enabled."
   }
 }
 

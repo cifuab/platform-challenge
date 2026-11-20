@@ -15,6 +15,7 @@ locals {
   home_region           = local.entity.regions.home
   allowed_regions       = local.entity.regions.allowed
   management_account_id = local.entity.management_account_id
+  state_bucket          = "${local.entity.id}-tfstate-${local.entity.management_account_id}"
 
   # CI sets ENTITY_FACTORY_MODE=apply only on main, behind the <entity>-apply GitHub Environment.
   # Everything else (PR plans, drift checks, local runs) is read-only.
@@ -79,7 +80,7 @@ remote_state {
 
   # Created once per entity by implementation/bootstrap. S3-native locking, no DynamoDB.
   config = {
-    bucket       = "${local.id}-tfstate-${local.management_account_id}"
+    bucket       = local.state_bucket
     key          = "units/${basename(get_terragrunt_dir())}/terraform.tfstate"
     region       = local.home_region
     encrypt      = true
