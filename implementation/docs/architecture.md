@@ -51,6 +51,7 @@ flowchart TB
   STG & PRD & LOG & BAK & mgmt -- "catalog events (EventBridge forwarding)" --> SECA
   STG & PRD -- "backup copies (org backup policy)" --> BAK
   SECA -- "SEV1" --> PDX["PagerDuty"]
+  SECA -- "every severity" --> MAIL["Team mailbox"]
 ```
 
 ## Change path
@@ -65,13 +66,14 @@ sequenceDiagram
   participant Mem as platform-readonly / platform-org-admin (members)
   Dev->>GH: PR (entity.yaml or blueprint)
   GH->>CI: validate (offline) + plan per affected entity
-  CI->>Plan: OIDC (repo:...:pull_request)
-  Plan->>Mem: assume platform-readonly (no data access)
+  CI->>Plan: OIDC (repo:...:pull_request), state read-only, lock files only
+  Plan->>Mem: assume platform-readonly (StackSet-created, no data access)
   CI-->>GH: plan summary comment
-  Dev->>GH: review + merge (CODEOWNERS)
-  GH->>CI: apply (canary only for shared changes)
+  Dev->>GH: review + merge (code owners; Allow-Destroy trailer if a destroy is intended)
+  GH->>CI: apply: entities changed since their last successful apply (canary only for shared changes)
   CI->>Apply: OIDC (environment <entity>-apply, required reviewers)
-  Apply->>Mem: assume platform-org-admin
+  Apply->>Mem: assume platform-org-admin (only platform-apply and break-glass may, role-trust RCP)
+  CI->>CI: plan to JSON, refuse unapproved destroys (plan_guard.py), then apply
   Note over CI: nightly drift plan opens an issue on any difference
 ```
 

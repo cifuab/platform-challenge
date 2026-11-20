@@ -17,13 +17,25 @@ into recovery evidence (ADR-0006, DORA Art. 12).
   - S3 is tested from day one. RDS/Aurora need networking in the backup account, so they come with
     ADR-0009.
 - **Evidence.** Backup Audit Manager report plans write restore-job reports and backup-job reports
-  (all workload accounts) to an encrypted, versioned bucket.
+  (all workload accounts) to an encrypted, versioned bucket with **Object Lock** (same mode as the
+  vault, retention = the audit retention). Nobody deletes report versions. The bucket policy names the
+  `AWSServiceRoleForBackupReports` service-linked role, which AWS only creates with the first report
+  plan, so the module creates it first (otherwise the policy fails with "Invalid principal").
 - **Alerts.** A failed backup, copy or restore job raises a SEV2 alert through the alert catalog.
 
 A precondition rejects central retentions outside the Vault Lock bounds. Without it, copies would
 be refused and backups would silently stop being segregated.
 
-Tests (5 runs):
+What this does **not** prove yet (ADR-0006 and the production-readiness gates):
+
+- isolated copies are daily snapshots, so their RPO is up to 24 h; continuous backups (PITR) live in
+  the local vault only;
+- restore tests cover S3 until the networking baseline adds RDS/Aurora, and no business workflow is
+  restored end to end yet;
+- backups are opt-in by tag, so an untagged data store isn't protected until it's tagged (the
+  coverage check is a gate).
+
+Tests (6 runs):
 
 - compliance vs governance lock;
 - org-only copies;
@@ -31,4 +43,5 @@ Tests (5 runs):
 - restore tests from the central vault with the latest recovery point;
 - name constraints;
 - report plans;
+- WORM evidence: Object Lock, retention, no early deletes, the service-linked role in the policy;
 - rejection of out-of-bounds retention and unsupported restore types.

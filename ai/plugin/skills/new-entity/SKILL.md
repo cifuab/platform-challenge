@@ -42,7 +42,8 @@ account emails, unique payers, emails and supernets. Then run `/validate`.
 - Link the setup-ceremony ticket. The ceremony covers what AWS has no API for: sign-up and root MFA,
   the Identity Center organization instance, and the IdP connection.
 - Paste the plan summary per affected entity. CI comments it.
-- Ask Compliance to review `entity.yaml` (CODEOWNERS will).
+- Ask Compliance to review `entity.yaml`. It is the file's only code owner, so the PR can't merge
+  without that approval.
 
 ## After apply
 

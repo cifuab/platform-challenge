@@ -6,9 +6,9 @@ Runs in the **management account**, which hosts the Identity Center organization
 
 | Permission set | Session | Policies |
 |---|---|---|
-| `ReadOnly` | 8h | `ReadOnlyAccess` + **explicit deny on data-plane reads** (S3 objects, secrets, KMS decrypt, DynamoDB items, SQS messages, SSM parameters, RDS Data API) |
+| `ReadOnly` | 8h | `ReadOnlyAccess` + **explicit deny on data-plane reads**: S3 objects, DynamoDB items (PartiQL and streams included), Kinesis records, CloudWatch Logs events, secrets, KMS decrypt, SQS messages, SSM parameters, RDS Data API, user pools, search domains. `ReadOnlyAccess` grants many of these; the `readers-no-data` SCP repeats the deny in every member account. |
 | `Developer` | 8h | `PowerUserAccess`. Assigned to NonProd only; an SCP makes it useless in Prod. |
-| `PlatformAdmin` | **1h** | `AdministratorAccess`. Just-in-time: the IdP group is empty unless an approved request is active (see [runbooks/jit-elevation.md](../../docs/runbooks/jit-elevation.md)). |
+| `PlatformAdmin` | **1h** | `AdministratorAccess` plus explicit denies: it can't assume, pass or change pipeline roles or break-glass users, create users or keys, change Organizations, Identity Center or StackSets, stop or blind the trail and the detectors, touch platform keys or their aliases, write Terraform state, or change the alert path. These denies hold in the management account too, where SCPs don't apply. Just-in-time: the IdP group is empty unless an approved request is active (see [runbooks/jit-elevation.md](../../docs/runbooks/jit-elevation.md)). |
 | `SecurityAudit` | 8h | `SecurityAudit` + `job-function/ViewOnlyAccess` + the same data-plane deny |
 | `Auditor` | 4h | `job-function/ViewOnlyAccess` + Athena, Glue, S3 and KMS scoped to the audit trail resources only |
 
@@ -33,13 +33,15 @@ or access keys. They are set in a recorded ceremony with hardware MFA. Every sig
   in a management account.
 - The IdP is connected (SAML + SCIM), and the five groups exist.
 
-Tests (6 runs):
+Tests (7 runs):
 
 - Developer only in NonProd;
 - only ReadOnly, SecurityAudit and PlatformAdmin in Prod;
 - auditors only in log-archive;
 - PlatformAdmin session of 1h, none above 8h;
-- data-plane deny on the read-only sets;
+- data-plane deny on the read-only sets, PartiQL, streams and logs included;
+- JIT PlatformAdmin can't change the pipeline identities, the trail and detectors, guardrails or the
+  Terraform state;
 - Auditor scoped to audit resources;
 - break-glass needs MFA;
 - input validation.

@@ -9,9 +9,10 @@ Alert: `jit-or-group-membership-change` · Severity: SEV3 (visibility) · Routed
 2. An engineer requests membership in the IdP's access-request tool, with a reason and a ticket
    link, for at most 4 hours.
 3. A second Platform engineer approves. Self-approval isn't possible.
-4. The IdP adds the member, and SCIM syncs it to Identity Center (`CreateGroupMembership`). This
-   alert posts it to `#platform-audit`.
-5. When the window ends, the IdP removes the member (`DeleteGroupMembership`), which also posts.
+4. The IdP adds the member, and SCIM syncs it to Identity Center. CloudTrail records this as
+   `PatchGroup` from `identitystore-scim.amazonaws.com`; direct Identity Store calls would be
+   `CreateGroupMembership`. This alert posts either to `#platform-audit`.
+5. When the window ends, the IdP removes the member (another `PatchGroup`), which also posts.
 
 Pseudo-code of the IdP side. It's the IdP's own workflow (Entra ID PIM / Okta Access Requests), so
 we configure it rather than write it:

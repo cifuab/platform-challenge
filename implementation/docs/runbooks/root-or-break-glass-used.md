@@ -14,6 +14,10 @@ Someone used the most powerful identities of the entity:
 Legitimate use is rare and planned (quarterly break-glass test, a root-only task). Anything else is
 treated as a compromise until proven otherwise.
 
+Sign-ins are recorded in the region where they happen: a regional sign-in endpoint, or a fallback
+region for the global one. The management account therefore forwards these alerts from every region
+enabled by default, not only from `us-east-1`. The alert's `region` field tells you which one.
+
 ## Triage
 
 Acknowledge within 15 minutes.

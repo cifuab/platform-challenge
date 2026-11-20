@@ -5,10 +5,17 @@ escalation to Security.
 
 ## What it means
 
-Organizations policies, accounts or delegated administrators, or Identity Center permission sets
-and assignments, were changed by a principal other than the pipeline roles (`platform-apply`,
-`platform-org-admin`). Every legitimate change to the access model is a reviewed PR, so this is
-either an emergency fix by break-glass (which should also have paged) or a compromise.
+The access model was changed by a principal other than the pipeline roles (`platform-apply`,
+`platform-org-admin`):
+
+- Organizations policies, accounts or delegated administrators;
+- Identity Center permission sets and assignments;
+- **IAM in the management account**: users, access keys, login profiles, roles and their trust or
+  policies, MFA devices, identity providers. SCPs don't apply there, so this alert is what makes
+  persistence (a new user or key, a re-trusted role) visible.
+
+Every legitimate change to the access model is a reviewed PR, so this is either an emergency fix by
+break-glass (which should also have paged) or a compromise.
 
 ## Triage
 

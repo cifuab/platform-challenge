@@ -4,17 +4,28 @@ Alert: `guardrail-tampering` · Severity: **SEV1** · Paged: Platform on-call, e
 
 ## What it means
 
-A principal other than the platform pipeline tried to stop or weaken logging, detection, encryption
-or key protection:
+A principal other than the platform pipeline tried to stop, weaken or **blind** logging and
+detection, or to tamper with the controls that protect them:
 
-- logging: `StopLogging`, `DeleteTrail`;
-- detection: `DeleteDetector`, `DisableSecurityHub`, `StopConfigurationRecorder`, `DeleteAnalyzer`;
+- logging: `StopLogging`, `DeleteTrail`, `UpdateTrail`, `PutEventSelectors`;
+- detection disabled: `DeleteDetector`, `DisableSecurityHub`, `StopConfigurationRecorder`,
+  `DeleteAnalyzer`;
+- detection blinded while still "on":
+  - GuardDuty suppression filters (`CreateFilter`) and trusted IP lists (`CreateIPSet`);
+  - Security Hub automation rules and configuration-policy changes;
+  - Access Analyzer archive rules;
+  - a redirected Config recorder or delivery channel;
 - encryption: `DisableEbsEncryptionByDefault`, `DeletePublicAccessBlock`;
-- keys: `ScheduleKeyDeletion`, `DisableKey`;
+- keys: `ScheduleKeyDeletion`, `DisableKey`, and any create, delete or retarget of an
+  `alias/platform-*` alias (platform keys are protected by alias);
+- **Terraform state**: an object write or policy, versioning or lifecycle change on a `*-tfstate-*`
+  bucket by anyone except `platform-apply` (and `platform-plan`, which can only write lock files).
+  A planted resource in state would be destroyed by the next apply;
 - membership: `LeaveOrganization`.
 
-The SCPs deny these calls, so most alerts are **attempts**. An attempt is still the signal: either
-a compromised identity is probing, or someone's tooling is broken.
+The SCPs (member accounts) and the PlatformAdmin permission set (management account) deny these
+calls, so most alerts are **attempts**. An attempt is still the signal: either a compromised identity
+is probing, or someone's tooling is broken.
 
 ## Triage
 
@@ -37,6 +48,15 @@ a compromised identity is probing, or someone's tooling is broken.
   2. Check the delivery gap: did logs stop? See [audit-log-delivery-gap.md](audit-log-delivery-gap.md).
   3. Find out why the SCP didn't stop it: an exempt principal, or a new API not covered. Fix the SCP
      in the canary first.
+- **Terraform state was written:**
+  1. **Freeze applies** for the entity: reject pending `<id>-apply` approvals.
+  2. Compare the state object with its previous version (the bucket is versioned), and restore the
+     last version written by `platform-apply`.
+  3. The next apply's guard ([`plan_guard.py`](../../scripts/plan_guard.py)) would refuse any destroy
+     a planted resource causes. Don't add an `Allow-Destroy` trailer for it.
+- **A detector was blinded** (a suppression filter, IP set, automation or archive rule exists):
+  1. Remove it through the pipeline (re-apply).
+  2. Review the findings it hid: GuardDuty and Security Hub keep archived and suppressed findings.
 
 ## DORA
 
