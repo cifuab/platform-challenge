@@ -63,7 +63,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install tools
-        run: bash implementation/scripts/bootstrap-tools.sh
+        run: bash implementation/scripts/bootstrap-tools.sh --runtime
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -86,11 +86,9 @@ jobs:
           aws-region: ${{ steps.entity.outputs.home_region }}
 
       - name: Plan every unit of the entity
-        working-directory: implementation/entities/${{ matrix.entity }}
         run: |
           set -o pipefail
-          ../../../.tools/terragrunt stack generate --non-interactive
-          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- plan -no-color 2>&1 | tee plan.log
+          bash implementation/scripts/run_entity.sh "${ENTITY}" plan 2>&1 | tee "implementation/entities/${ENTITY}/plan.log"
 
       - name: Job summary
         if: always()

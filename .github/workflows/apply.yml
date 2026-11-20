@@ -4,6 +4,10 @@ name: apply
 # (required reviewers). The approval record is the change-management evidence (DORA Art. 9(4)(e)).
 # Shared blueprint changes apply to the canary only; other entities get them by explicit rollout
 # (workflow_dispatch) after the canary has soaked (ADR-0008).
+#
+# Each entity is compared with its last *successful* apply (its latest successful deployment), so a
+# run that was cancelled, rejected or failed is picked up by the next one. Before applying, the job
+# plans again and refuses any destroy that no Allow-Destroy trailer approved (scripts/plan_guard.py).
 
 on:
   push:
@@ -16,18 +20,28 @@ on:
         description: Entity to roll the current blueprint out to (after the canary soaked)
         required: true
         type: string
+      allow_destroy:
+        description: "Optional: destroys approved for this rollout, as <unit>:<address>, comma-separated"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
+# queue: max keeps every pending run instead of cancelling all but the newest (the default).
 concurrency:
   group: apply
   cancel-in-progress: false
+  queue: max
 
 jobs:
   affected:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: read
     outputs:
       entities: ${{ steps.affected.outputs.entities }}
     steps:
@@ -37,9 +51,9 @@ jobs:
           persist-credentials: false
 
       - id: affected
-        run: python3 implementation/scripts/affected_entities.py --mode apply --base "${BEFORE_SHA}" >> "${GITHUB_OUTPUT}"
+        run: python3 implementation/scripts/affected_entities.py --mode apply --since-last-apply >> "${GITHUB_OUTPUT}"
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   apply:
     needs: affected
@@ -58,7 +72,6 @@ jobs:
     env:
       ENTITY: ${{ matrix.entity }}
       ENTITY_FACTORY_MODE: apply
-      PAGERDUTY_ENABLED: ${{ vars.PAGERDUTY_ENABLED }}
       TF_VAR_pagerduty_endpoint: ${{ secrets.PAGERDUTY_ENDPOINT }}
     steps:
       - name: Refuse anything that is not an entity id
@@ -85,7 +98,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install tools
-        run: bash implementation/scripts/bootstrap-tools.sh
+        run: bash implementation/scripts/bootstrap-tools.sh --runtime
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -108,9 +121,20 @@ jobs:
           aws-region: ${{ steps.entity.outputs.home_region }}
           role-duration-seconds: 7200
 
-      - name: Apply every unit of the entity (dependency order)
-        working-directory: implementation/entities/${{ matrix.entity }}
+      - name: Collect approved destroys
+        run: |
+          {
+            git log -1 --format=%B
+            if [[ -n "${ALLOW_DESTROY}" ]]; then
+              echo "Allow-Destroy: ${ALLOW_DESTROY}"
+            fi
+          } > "${RUNNER_TEMP}/allow-destroy.txt"
+        env:
+          ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+
+      - name: Plan, refuse unapproved destroys, apply every unit (dependency order)
         run: |
           set -o pipefail
-          ../../../.tools/terragrunt stack generate --non-interactive
-          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- apply -no-color 2>&1 | tee apply.log
+          bash implementation/scripts/run_entity.sh "${ENTITY}" apply 2>&1 | tee "implementation/entities/${ENTITY}/apply.log"
+        env:
+          ALLOW_FILE: ${{ runner.temp }}/allow-destroy.txt

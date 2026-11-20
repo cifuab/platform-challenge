@@ -71,9 +71,31 @@ run "plan_role_is_read_only_and_bound_to_prs_and_main" {
 
   assert {
     condition = contains(one([
-      for s in jsondecode(aws_iam_role_policy.plan.policy).Statement : s.Action if s.Sid == "NoCustomerDataAndNoWritesOutsideState"
+      for s in jsondecode(aws_iam_role_policy.plan.policy).Statement : s.Action if s.Sid == "NoCustomerDataOutsideState"
     ]), "s3:GetObject")
     error_message = "The plan role can't read objects outside the state bucket."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.plan.policy).Statement : s.Resource if s.Sid == "HoldTheLockOnly"
+    ]) == "arn:aws:s3:::de-tfstate-200000000000/*.tflock"
+    error_message = "Plans (including unreviewed PR code) can write only lock files, never state."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.plan.policy).Statement : s.NotResource if s.Sid == "NoWritesExceptLockFiles"
+    ]) == "arn:aws:s3:::de-tfstate-200000000000/*.tflock"
+    error_message = "An explicit deny backs it up: no object write anywhere except lock files."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.plan.policy).Statement :
+      !(s.Effect == "Allow" && contains(flatten([s.Action]), "s3:PutObject") && contains(flatten([s.Resource]), "arn:aws:s3:::de-tfstate-200000000000/*"))
+    ])
+    error_message = "No statement may allow writing state objects."
   }
 }
 

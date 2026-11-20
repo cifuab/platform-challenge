@@ -183,10 +183,19 @@ resource "aws_iam_role_policy" "plan" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ReadStateAndHoldTheLock"
+        Sid      = "ReadState"
         Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"]
+        Action   = ["s3:GetObject", "s3:ListBucket"]
         Resource = [local.state_arn, "${local.state_arn}/*"]
+      },
+      {
+        # Plans never write state; they only hold the S3-native lock (<key>.tflock). Pull requests run
+        # unreviewed code with this role, so state writes would let a PR plant resources that the next
+        # apply destroys.
+        Sid      = "HoldTheLockOnly"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObject", "s3:PutObject"]
+        Resource = "${local.state_arn}/*.tflock"
       },
       {
         Sid      = "UseTheStateKey"
@@ -201,10 +210,20 @@ resource "aws_iam_role_policy" "plan" {
         Resource = "arn:${local.p}:iam::*:role/platform-readonly"
       },
       {
-        # Writing is limited to state objects; everything else stays read-only and data-blind.
-        Sid         = "NoCustomerDataAndNoWritesOutsideState"
+        Sid         = "NoWritesExceptLockFiles"
         Effect      = "Deny"
-        Action      = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "kms:Decrypt", "s3:DeleteObject", "s3:GetObject", "s3:PutObject", "secretsmanager:GetSecretValue", "sqs:ReceiveMessage", "ssm:GetParameter", "ssm:GetParameters"]
+        Action      = ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject"]
+        NotResource = "${local.state_arn}/*.tflock"
+      },
+      {
+        Sid    = "NoCustomerDataOutsideState"
+        Effect = "Deny"
+        Action = [
+          "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:GetRecords", "dynamodb:PartiQLSelect", "dynamodb:Query",
+          "dynamodb:Scan", "kinesis:GetRecords", "kms:Decrypt", "logs:FilterLogEvents", "logs:GetLogEvents",
+          "logs:StartQuery", "s3:GetObject", "secretsmanager:GetSecretValue", "sqs:ReceiveMessage", "ssm:GetParameter",
+          "ssm:GetParameters",
+        ]
         NotResource = [local.state_arn, "${local.state_arn}/*", aws_kms_key.state.arn]
       },
     ]

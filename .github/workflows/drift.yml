@@ -64,7 +64,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install tools
-        run: bash implementation/scripts/bootstrap-tools.sh
+        run: bash implementation/scripts/bootstrap-tools.sh --runtime
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -88,15 +88,13 @@ jobs:
 
       - name: Detect drift
         id: drift
-        working-directory: implementation/entities/${{ matrix.entity }}
         run: |
-          ../../../.tools/terragrunt stack generate --non-interactive
           set +e
-          ../../../.tools/terragrunt run --all --non-interactive --tf-path terraform -- plan -detailed-exitcode -no-color > drift.log 2>&1
+          bash implementation/scripts/run_entity.sh "${ENTITY}" drift > "implementation/entities/${ENTITY}/drift.log" 2>&1
           code=$?
           set -e
           echo "exit_code=${code}" >> "${GITHUB_OUTPUT}"
-          grep -E 'Plan:|No changes|Error' drift.log || true
+          grep -E 'Plan:|No changes|Error|notice' "implementation/entities/${ENTITY}/drift.log" || true
           if [[ "${code}" -ne 0 && "${code}" -ne 2 ]]; then
             exit "${code}"
           fi

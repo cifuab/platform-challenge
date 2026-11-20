@@ -1,0 +1,7 @@
+# actionlint 1.7.12 (the newest on PyPI) predates the concurrency `queue` key, documented in GitHub's
+# "Control the concurrency of workflows and jobs" (queue: single | max). apply.yml needs queue: max so
+# that pending applies are kept instead of cancelled. Remove this once actionlint knows the key.
+paths:
+  .github/workflows/apply.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
