@@ -119,6 +119,14 @@ run "nobody_can_delete_or_read_over_plain_http" {
     ]) == "o-exampleorg1"
     error_message = "Only Config of this organization may deliver snapshots."
   }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_s3_bucket_policy.audit.policy).Statement :
+      s.Condition.StringEquals["aws:PrincipalOrgID"] if s.Sid == "ConfigRecorderRolesOfThisOrg"
+    ]) == "o-exampleorg1"
+    error_message = "The per-account Config recorder roles may deliver only if they belong to this organization."
+  }
 }
 
 run "key_and_trail_are_bound_to_each_other" {

@@ -39,6 +39,17 @@ locals {
           StringEquals = { "aws:SourceOrgID" = var.organization_id }
         }
       },
+      {
+        Sid       = "ConfigRecorderRolesOfThisOrgEncrypt"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "aws:PrincipalOrgID" = var.organization_id }
+          ArnLike      = { "aws:PrincipalArn" = "arn:${local.p}:iam::*:role/platform-config-recorder" }
+        }
+      },
     ]
   }
 
@@ -106,6 +117,18 @@ locals {
             "aws:SourceOrgID" = var.organization_id
             "s3:x-amz-acl"    = "bucket-owner-full-control"
           }
+        }
+      },
+      {
+        # Config may also deliver with the per-account recorder role (modules/account-baseline).
+        Sid       = "ConfigRecorderRolesOfThisOrg"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = ["s3:GetBucketAcl", "s3:ListBucket", "s3:PutObject"]
+        Resource  = [local.bucket_arn, "${local.bucket_arn}/config/AWSLogs/*/Config/*"]
+        Condition = {
+          StringEquals = { "aws:PrincipalOrgID" = var.organization_id }
+          ArnLike      = { "aws:PrincipalArn" = "arn:${local.p}:iam::*:role/platform-config-recorder" }
         }
       },
     ]
