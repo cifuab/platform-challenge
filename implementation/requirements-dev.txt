@@ -1,0 +1,5 @@
+# Offline validation tooling (installed into the repo-local .venv by scripts/bootstrap-tools.*)
+pytest==9.2.0
+jsonschema==4.26.0
+PyYAML==6.0.3
+actionlint-py==1.7.12.25

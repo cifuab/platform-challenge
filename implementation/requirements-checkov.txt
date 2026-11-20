@@ -1,0 +1,2 @@
+# Checkov pins many libraries (e.g. packaging<24), so it gets its own venv (.venv-checkov)
+checkov==3.4.6

@@ -13,6 +13,7 @@ crash.*.log
 # Local tooling (downloaded by implementation/scripts/bootstrap-tools.ps1|.sh)
 .tools/
 .venv/
+.venv-checkov/
 __pycache__/
 .pytest_cache/
 *.pyc
