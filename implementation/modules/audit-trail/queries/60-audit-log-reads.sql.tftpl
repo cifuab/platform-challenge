@@ -1,0 +1,12 @@
+-- Who read the audit logs themselves (read-only data events on the archive bucket).
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       useridentity.arn AS principal,
+       sourceipaddress,
+       json_extract_scalar(requestparameters, '$.key') AS object_key
+FROM ${database}.${table}
+WHERE eventsource = 's3.amazonaws.com'
+  AND eventname = 'GetObject'
+  AND json_extract_scalar(requestparameters, '$.bucketName') = '${bucket}'
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

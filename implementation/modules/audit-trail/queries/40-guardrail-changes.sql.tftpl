@@ -1,0 +1,18 @@
+-- Change evidence for the organization itself: guardrail policies, OUs, accounts, delegated admins.
+-- Every legitimate change is made by the pipeline (session "entity-factory") and has a merged PR.
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       useridentity.arn AS principal,
+       eventname,
+       requestparameters,
+       errorcode
+FROM ${database}.${table}
+WHERE eventsource = 'organizations.amazonaws.com'
+  AND eventname IN (
+    'AttachPolicy', 'DetachPolicy', 'CreatePolicy', 'UpdatePolicy', 'DeletePolicy',
+    'EnablePolicyType', 'DisablePolicyType', 'MoveAccount', 'CreateAccount',
+    'RemoveAccountFromOrganization', 'CreateOrganizationalUnit', 'DeleteOrganizationalUnit',
+    'RegisterDelegatedAdministrator', 'DeregisterDelegatedAdministrator'
+  )
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

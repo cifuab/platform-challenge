@@ -1,0 +1,13 @@
+-- Console sign-ins (Identity Center federation, break-glass users, root), with MFA and outcome.
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       account,
+       useridentity.type AS principal_type,
+       useridentity.arn  AS principal,
+       sourceipaddress,
+       json_extract_scalar(additionaleventdata, '$.MFAUsed')   AS mfa_used,
+       json_extract_scalar(responseelements, '$.ConsoleLogin') AS result
+FROM ${database}.${table}
+WHERE eventname = 'ConsoleLogin'
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

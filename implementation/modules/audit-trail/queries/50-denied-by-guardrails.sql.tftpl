@@ -1,0 +1,15 @@
+-- Requests denied by SCPs, RCPs or IAM: attempts to go around the guardrails, or a paved road that
+-- needs fixing. Add "AND errormessage LIKE '%control policy%'" to keep only SCP/RCP denials.
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       account,
+       awsregion,
+       useridentity.arn AS principal,
+       eventsource,
+       eventname,
+       errorcode,
+       errormessage
+FROM ${database}.${table}
+WHERE errorcode IN ('AccessDenied', 'AccessDeniedException', 'Client.UnauthorizedOperation', 'UnauthorizedOperation')
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

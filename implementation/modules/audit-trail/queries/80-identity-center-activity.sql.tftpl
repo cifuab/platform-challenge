@@ -1,0 +1,19 @@
+-- Access model changes: Identity Center assignments and permission sets, and IdP group membership
+-- changes synced through SCIM (how JIT elevation shows up).
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       useridentity.arn AS principal,
+       eventsource,
+       eventname,
+       requestparameters,
+       errorcode
+FROM ${database}.${table}
+WHERE eventsource IN ('sso.amazonaws.com', 'identitystore.amazonaws.com')
+  AND eventname IN (
+    'CreateAccountAssignment', 'DeleteAccountAssignment', 'CreatePermissionSet', 'UpdatePermissionSet',
+    'DeletePermissionSet', 'AttachManagedPolicyToPermissionSet', 'DetachManagedPolicyFromPermissionSet',
+    'PutInlinePolicyToPermissionSet', 'DeleteInlinePolicyFromPermissionSet', 'ProvisionPermissionSet',
+    'CreateGroupMembership', 'DeleteGroupMembership'
+  )
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

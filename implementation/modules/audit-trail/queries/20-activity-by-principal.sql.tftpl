@@ -1,0 +1,15 @@
+-- Everything one principal did, across all accounts of the entity.
+-- Parameters: 1) ARN pattern, e.g. '%AWSReservedSSO_PlatformAdmin_%/jane.doe@example.com'
+--             2) from day 'yyyy/MM/dd'  3) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       account,
+       awsregion,
+       useridentity.arn AS principal,
+       eventsource,
+       eventname,
+       errorcode,
+       sourceipaddress
+FROM ${database}.${table}
+WHERE useridentity.arn LIKE ?
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;

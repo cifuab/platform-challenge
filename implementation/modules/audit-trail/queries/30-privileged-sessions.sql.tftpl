@@ -1,0 +1,20 @@
+-- Privileged access review: root sessions, break-glass users, JIT PlatformAdmin sessions and the
+-- pipeline/break-glass role. Pipeline sessions carry the session name "entity-factory".
+-- Parameters: 1) from day 'yyyy/MM/dd'  2) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       account,
+       useridentity.type AS principal_type,
+       useridentity.arn  AS principal,
+       eventsource,
+       eventname,
+       errorcode,
+       sourceipaddress
+FROM ${database}.${table}
+WHERE day BETWEEN ? AND ?
+  AND (
+        useridentity.type = 'Root'
+     OR useridentity.arn LIKE '%:user/break-glass-%'
+     OR useridentity.arn LIKE '%AWSReservedSSO_PlatformAdmin_%'
+     OR useridentity.sessioncontext.sessionissuer.arn LIKE '%:role/platform-org-admin'
+  )
+ORDER BY eventtime;

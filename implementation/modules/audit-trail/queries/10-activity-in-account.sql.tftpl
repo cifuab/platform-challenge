@@ -1,0 +1,14 @@
+-- Who did what, and when, in one account.
+-- Parameters: 1) account id  2) from day 'yyyy/MM/dd'  3) to day 'yyyy/MM/dd'
+SELECT eventtime,
+       useridentity.type AS principal_type,
+       useridentity.arn  AS principal,
+       eventsource,
+       eventname,
+       awsregion,
+       sourceipaddress,
+       errorcode
+FROM ${database}.${table}
+WHERE account = ?
+  AND day BETWEEN ? AND ?
+ORDER BY eventtime;
