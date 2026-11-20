@@ -13,6 +13,7 @@
     "stage",
     "blueprint_version",
     "partition",
+    "management_account_id",
     "regions",
     "compliance",
     "contacts",
@@ -21,6 +22,11 @@
   ],
   "properties": {
     "schema_version": { "const": 1 },
+    "management_account_id": {
+      "description": "Account id of the management (payer) account created in the setup ceremony (runbooks/new-entity.md).",
+      "type": "string",
+      "pattern": "^[0-9]{12}$"
+    },
     "id": {
       "description": "Short, stable id used in every resource name. Never changes after creation.",
       "type": "string",

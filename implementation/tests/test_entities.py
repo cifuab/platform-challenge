@@ -112,6 +112,12 @@ def test_duplicate_account_emails_are_rejected(entities, blueprint):
     assert any("must match the directory name" in error for error in errors)
 
 
+def test_management_accounts_are_unique(entities, blueprint):
+    fleet = copy.deepcopy(entities)
+    fleet["nl"]["management_account_id"] = entities["de"]["management_account_id"]
+    assert any("management_account_id" in error for error in ef.fleet_errors(fleet, blueprint))
+
+
 def test_exactly_one_canary(entities, blueprint):
     fleet = copy.deepcopy(entities)
     fleet["de"]["stage"] = "canary"
@@ -128,7 +134,7 @@ def test_scaffold_creates_a_valid_entity(tmp_path, entities):
         [
             "--entities-dir", str(entities_dir),
             "new", "--id", "pt", "--country", "PT", "--legal-name", "Example Payments Portugal, S.A.",
-            "--home-region", "eu-south-2", "--regulator", "Banco de Portugal (illustrative)",
+            "--home-region", "eu-south-2", "--regulator", "Banco de Portugal (illustrative)", "--management-account-id", "400000000000",
             "--email-domain", "pt.example.com", "--supernet", "10.24.0.0/14",
         ]
     )
@@ -148,7 +154,7 @@ def test_scaffold_refuses_an_overlapping_supernet(tmp_path, entities, capsys):
         [
             "--entities-dir", str(entities_dir),
             "new", "--id", "pt", "--country", "PT", "--legal-name", "Example Payments Portugal, S.A.",
-            "--home-region", "eu-south-2", "--regulator", "Banco de Portugal (illustrative)",
+            "--home-region", "eu-south-2", "--regulator", "Banco de Portugal (illustrative)", "--management-account-id", "400000000000",
             "--email-domain", "pt.example.com", "--supernet", "10.16.0.0/14",
         ]
     )

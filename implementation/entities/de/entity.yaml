@@ -6,6 +6,7 @@ country: DE
 stage: production
 blueprint_version: v1.0.0
 partition: aws
+management_account_id: "200000000000"   # from the setup ceremony (illustrative)
 
 regions:
   home: eu-central-1

@@ -23,6 +23,16 @@ output "athena_workgroup" {
   value       = aws_athena_workgroup.audit.name
 }
 
+output "query_results_bucket_name" {
+  description = "Bucket holding Athena query results (30-day expiry)."
+  value       = aws_s3_bucket.query_results.id
+}
+
+output "glue_database" {
+  description = "Glue database holding the CloudTrail table."
+  value       = aws_glue_catalog_database.audit.name
+}
+
 output "config_s3_key_prefix" {
   description = "Prefix that account-baseline uses for Config delivery."
   value       = "config"

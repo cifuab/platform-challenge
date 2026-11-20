@@ -8,7 +8,8 @@ Usage:
   python implementation/scripts/entity_factory.py validate
   python implementation/scripts/entity_factory.py new --id pt --country PT \
       --legal-name "Example Payments Portugal, S.A." --home-region eu-south-2 \
-      --regulator "Banco de Portugal" --email-domain pt.example.com --supernet 10.24.0.0/14
+      --regulator "Banco de Portugal" --management-account-id 400000000000 \
+      --email-domain pt.example.com --supernet 10.24.0.0/14
 """
 
 from __future__ import annotations
@@ -137,6 +138,13 @@ def fleet_errors(entities: dict[str, dict], blueprint: dict) -> list[str]:
     if len(canaries) != 1:
         errors.append(f"exactly one canary entity is required (ADR-0008), found {canaries}")
 
+    payers: dict[str, str] = {}
+    for entity in entities.values():
+        account_id = entity["management_account_id"]
+        if account_id in payers:
+            errors.append(f"management_account_id {account_id} is used by {payers[account_id]} and {entity['id']}")
+        payers[account_id] = entity["id"]
+
     owners: dict[str, str] = {}
     for entity in entities.values():
         for account, email in account_emails(entity, blueprint).items():
@@ -190,6 +198,7 @@ def build_entity(args: argparse.Namespace) -> dict:
         "stage": "production",
         "blueprint_version": args.blueprint_version,
         "partition": "aws",
+        "management_account_id": args.management_account_id,
         "regions": {"home": args.home_region, "allowed": allowed, "dr": args.dr},
         "compliance": {
             "regulator": args.regulator,
@@ -273,6 +282,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     new.add_argument("--allowed", help="comma-separated approved regions (default: home region)")
     new.add_argument("--dr", default=None, help="optional DR region (must be in --allowed)")
     new.add_argument("--regulator", required=True)
+    new.add_argument("--management-account-id", required=True, help="from the setup ceremony (runbooks/new-entity.md)")
     new.add_argument("--email-domain", required=True)
     new.add_argument("--supernet", required=True)
     new.add_argument("--log-retention-years", type=int, default=7)
