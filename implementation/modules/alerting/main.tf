@@ -120,17 +120,23 @@ resource "aws_sns_topic_subscription" "pagerduty" {
   endpoint_auto_confirms = true
 
   lifecycle {
-    # Plans and drift checks run without the secret. The real endpoint is set once, by an apply, and
-    # rotated on purpose (runbooks/alert-delivery-failures.md), never replaced by a plan-time value.
-    ignore_changes = [endpoint]
-    # Turning SEV1 paging off must be a deliberate change to this module, not a flag flip.
-    prevent_destroy = true
+    # Plans and drift checks run without the secret. The real endpoint is set by an apply and
+    # rotated on purpose (alerting.pagerduty_rotation), never replaced by a plan-time value.
+    ignore_changes       = [endpoint]
+    replace_triggered_by = [terraform_data.pagerduty_rotation]
 
     precondition {
       condition     = !var.require_pagerduty_endpoint || try(length(var.pagerduty_endpoint) > 0, false)
       error_message = "Applies need the PagerDuty endpoint (GitHub Environment secret PAGERDUTY_ENDPOINT): refusing to create SEV1 paging with a placeholder."
     }
   }
+}
+
+# Bumping alerting.pagerduty_rotation in entity.yaml (after updating the secret) replaces the
+# subscription with the new endpoint. Removing or replacing it needs an Allow-Destroy trailer
+# (scripts/plan_guard.py), so SEV1 paging can't disappear silently.
+resource "terraform_data" "pagerduty_rotation" {
+  input = var.pagerduty_rotation
 }
 
 # A team mailbox on every severity: the only route for SEV2/SEV3, and a second path for SEV1 if the

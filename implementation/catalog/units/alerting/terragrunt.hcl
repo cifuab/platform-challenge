@@ -28,6 +28,7 @@ inputs = {
   security_account_id        = dependency.organization.outputs.account_ids["security"]
   alert_catalog              = include.root.locals.alert_catalog
   pagerduty_enabled          = include.root.locals.entity.alerting.pagerduty
+  pagerduty_rotation         = try(include.root.locals.entity.alerting.pagerduty_rotation, 0)
   require_pagerduty_endpoint = include.root.locals.mode == "apply"
   alert_email                = include.root.locals.entity.alerting.email
 }

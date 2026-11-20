@@ -155,6 +155,11 @@
           "description": "SEV1 pages through PagerDuty. The integration URL is a GitHub Environment secret of <id>-apply, never in this file.",
           "type": "boolean"
         },
+        "pagerduty_rotation": {
+          "description": "Bump after updating the PagerDuty secret: the next apply replaces the SEV1 subscription (needs an Allow-Destroy trailer, runbooks/alert-delivery-failures.md).",
+          "type": "integer",
+          "minimum": 0
+        },
         "email": {
           "description": "Team mailbox subscribed to every severity: the SEV2/SEV3 route and a second path for SEV1.",
           "type": "string",

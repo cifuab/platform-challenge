@@ -95,6 +95,12 @@ variable "require_pagerduty_endpoint" {
   default     = false
 }
 
+variable "pagerduty_rotation" {
+  description = "Bump (entity.yaml alerting.pagerduty_rotation) after updating the PagerDuty secret, to replace the SEV1 subscription with the new endpoint."
+  type        = number
+  default     = 0
+}
+
 variable "alert_email" {
   description = "Team mailbox (entity.yaml alerting.email) subscribed to every severity: SEV2/SEV3 route and SEV1 second path."
   type        = string
