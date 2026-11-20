@@ -153,3 +153,27 @@ Legend: **[decision]** a human choice · **[verify]** an AI claim checked agains
   different shapes, because Terraform unifies map element types. *Fix:* Terragrunt passes each
   pattern JSON-encoded, the module validates it with `jsondecode`, and the tests encode the real
   catalog the same way.
+
+## Phase 4: composition, CI and operations
+
+- **[verify] Terragrunt explicit stacks, by experiment rather than by reading.**
+  - A nested stack (`entities/<id>` → `catalog/stacks/entity` → 13 units) resolves the catalog
+    through `find_in_parent_folders`.
+  - A module with `configuration_aliases` works as a root module once Terragrunt generates the
+    aliased provider. This was tried on a scratch copy first.
+- **[review] Proving the wiring check can fail.** `terragrunt hcl validate --inputs --strict` exited
+  0 silently, and "silent" could have meant "checked nothing". The AI added a bogus input to one
+  unit: the check failed (*"inputs that are not defined in the module"*). The revert passed again.
+- **[decision] Checkov findings were triaged one by one**, not skipped wholesale:
+  - **2 fixed:** break-glass password expiry aligned with the quarterly test; a lifecycle with
+    multipart abort on the evidence bucket.
+  - **28 suppressions**, each inline, next to the resource, with its reason. For example: a
+    permissions boundary must `Allow *`; cross-region replication conflicts with residency.
+- **[wrong] My own process: parallel tool calls raced each other.** Three times a command ran before
+  the file it needed existed: two module READMEs missed their commit, and actionlint once reported
+  "no YAML file". *Fix:* dependent steps now go in separate calls, and `git status` is checked after
+  every commit.
+- **[wrong] A convention test scanned generated code.** `test_iac_conventions.py` globbed `**/*.tf`
+  and picked up the module copies that `hcl validate --inputs` downloads into `.terragrunt-cache`
+  (about 600 extra tests, 3 false failures). *Fix:* skip every hidden directory. The full
+  validation run caught it on its first run.
