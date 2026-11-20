@@ -13,7 +13,7 @@ FROM ${database}.${table}
 WHERE day BETWEEN ? AND ?
   AND (
         useridentity.type = 'Root'
-     OR useridentity.arn LIKE '%:user/break-glass-%'
+     OR useridentity.arn LIKE '%:user/break-glass/%'
      OR useridentity.arn LIKE '%AWSReservedSSO_PlatformAdmin_%'
      OR useridentity.sessioncontext.sessionissuer.arn LIKE '%:role/platform-org-admin'
   )
